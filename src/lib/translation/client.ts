@@ -16,7 +16,7 @@ import type { ExplainResponsePayload, TranslateResponseItem } from './providers'
 export function getProviderSignature(settings: ReaderSettings): string {
   const preset = PROVIDER_PRESETS[settings.provider];
   const model = settings.models[settings.provider]?.trim() || preset.defaultModel;
-  return `${settings.provider}:${model}:v2`;
+  return `${settings.provider}:${model}:v3`;
 }
 
 export async function translateBlocksWithCache(params: {

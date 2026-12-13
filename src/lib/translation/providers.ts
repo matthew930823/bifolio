@@ -1,3 +1,4 @@
+import * as OpenCC from 'opencc-js/cn2t';
 import {
   PROVIDER_PRESETS,
   TARGET_LANGUAGES,
@@ -257,6 +258,26 @@ function matchStandardAcademicHeading(
 }
 
 let googleRateLimitedUntil = 0;
+let myMemoryRateLimitedUntil = 0;
+let cachedCnToTwConverter: ((input: string) => string) | null = null;
+
+function convertSimplifiedToTaiwanTraditional(text: string): string {
+  if (!cachedCnToTwConverter) {
+    cachedCnToTwConverter = OpenCC.Converter({ from: 'cn', to: 'twp' });
+  }
+  return cachedCnToTwConverter(text);
+}
+
+const WIKIMEDIA_LANG_MAP: Record<TargetLanguage, string> = {
+  'zh-TW': 'zh',
+  'zh-CN': 'zh',
+  ja: 'ja',
+  ko: 'ko',
+  en: 'en',
+  es: 'es',
+  fr: 'fr',
+  de: 'de',
+};
 
 /**
  * Splits long text into sentence-aligned chunks <= maxChars without breaking
@@ -266,7 +287,6 @@ export function splitIntoSentenceChunks(text: string, maxChars: number): string[
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxChars) return [clean];
 
-  // Split on sentence boundaries while keeping trailing punctuation attached
   const sentences = clean.match(/[^.!?。！？;]+(?:[.!?。！？;]+["')\]\d]*|$)/g) ?? [clean];
   const chunks: string[] = [];
   let current = '';
@@ -320,53 +340,144 @@ async function translateWithFreeEngine(
   glossary: GlossaryEntry[]
 ): Promise<TranslateResponseItem[]> {
   const lang = getLanguageOption(targetLang);
-
-  // Bounded concurrency (2) avoids triggering aggressive IP rate limits on free endpoints
   const results: TranslateResponseItem[] = new Array(blocks.length);
-  const concurrency = 2;
+
+  interface PendingWorkItem {
+    index: number;
+    block: TranslateBlockInput;
+    protectedText: string;
+    replacements: Array<{ token: string; replacement: string }>;
+  }
+
+  const pending: PendingWorkItem[] = [];
+
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    const canonicalHeading =
+      block.kind === 'heading' ? matchStandardAcademicHeading(block.text, targetLang) : null;
+    if (canonicalHeading) {
+      results[i] = { id: block.id, translatedText: canonicalHeading };
+      continue;
+    }
+    const { protectedText, replacements } = protectGlossaryTerms(block.text, glossary);
+    pending.push({ index: i, block, protectedText, replacements });
+  }
+
+  if (pending.length === 0) return results;
+
+  // Tier 1: Page-batched Google GTX (combines blocks into 1-2 requests per page to avoid 429)
+  const remaining: PendingWorkItem[] = [];
+  if (Date.now() >= googleRateLimitedUntil) {
+    const batches = packForBatch(pending, 2800, 8);
+    for (const batch of batches) {
+      if (Date.now() < googleRateLimitedUntil) {
+        remaining.push(...batch);
+        continue;
+      }
+      try {
+        const translatedList = await callGoogleGtxBatch(
+          batch.map((item) => item.protectedText),
+          lang.googleCode
+        );
+        for (let k = 0; k < batch.length; k++) {
+          const item = batch[k];
+          const restored = restoreGlossaryTerms(translatedList[k], item.replacements);
+          results[item.index] = {
+            id: item.block.id,
+            translatedText: postProcessAcademicText(restored, targetLang),
+          };
+        }
+      } catch {
+        remaining.push(...batch);
+      }
+    }
+  } else {
+    remaining.push(...pending);
+  }
+
+  if (remaining.length === 0) return results;
+
+  // Tier 2 (Primary Resilient Fallback): Wikimedia MinT Open NMT (+ OpenCC cn->twp for zh-TW)
+  // Tier 3 (Last-Resort Fallback): Sentence-chunked MyMemory
+  const concurrency = 3;
   let cursor = 0;
 
   async function worker() {
-    while (cursor < blocks.length) {
-      const idx = cursor++;
-      const block = blocks[idx];
-
-      // Normalize canonical academic section titles (e.g. "Abstract" -> "摘要" instead of "抽象的")
-      const canonicalHeading =
-        block.kind === 'heading' ? matchStandardAcademicHeading(block.text, targetLang) : null;
-      if (canonicalHeading) {
-        results[idx] = { id: block.id, translatedText: canonicalHeading };
-        continue;
-      }
-
-      const { protectedText, replacements } = protectGlossaryTerms(block.text, glossary);
-
+    while (cursor < remaining.length) {
+      const item = remaining[cursor++];
       let translated = '';
-      const googleAvailable = Date.now() >= googleRateLimitedUntil;
 
-      if (googleAvailable) {
-        try {
-          translated = await callGoogleGtx(protectedText, lang.googleCode);
-        } catch {
-          translated = await callMyMemoryChunked(protectedText, lang.googleCode);
+      try {
+        translated = await callWikimediaMinT(item.protectedText, targetLang);
+      } catch (mintErr) {
+        if (Date.now() >= myMemoryRateLimitedUntil) {
+          translated = await callMyMemoryChunked(item.protectedText, lang.googleCode);
+        } else {
+          throw mintErr;
         }
-      } else {
-        translated = await callMyMemoryChunked(protectedText, lang.googleCode);
       }
 
-      const restored = restoreGlossaryTerms(translated, replacements);
-      results[idx] = {
-        id: block.id,
+      const restored = restoreGlossaryTerms(translated, item.replacements);
+      results[item.index] = {
+        id: item.block.id,
         translatedText: postProcessAcademicText(restored, targetLang),
       };
     }
   }
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, () => worker()));
+  await Promise.all(Array.from({ length: Math.min(concurrency, remaining.length) }, () => worker()));
   return results;
 }
 
-async function callGoogleGtx(text: string, targetGoogleCode: string): Promise<string> {
+function packForBatch<T extends { protectedText: string }>(
+  items: T[],
+  maxChars: number,
+  maxItems: number
+): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  let charCount = 0;
+
+  for (const item of items) {
+    if (
+      current.length > 0 &&
+      (current.length >= maxItems || charCount + item.protectedText.length + 16 > maxChars)
+    ) {
+      batches.push(current);
+      current = [];
+      charCount = 0;
+    }
+    current.push(item);
+    charCount += item.protectedText.length + 16;
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+async function callGoogleGtxBatch(texts: string[], targetGoogleCode: string): Promise<string[]> {
+  if (texts.length === 1) {
+    return [await callGoogleGtxSingle(texts[0], targetGoogleCode)];
+  }
+
+  const sep = '\n\nBFBLKSEP\n\n';
+  const combined = texts.join(sep);
+  const translatedCombined = await callGoogleGtxSingle(combined, targetGoogleCode);
+  const split = translatedCombined.split(/\s*BFBLKSEP\s*/i).map((s) => s.trim());
+
+  if (split.length === texts.length && split.every((s) => s.length > 0)) {
+    return split;
+  }
+
+  // Fallback to individual GTX calls if separator was altered
+  const out: string[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, 120));
+    out.push(await callGoogleGtxSingle(texts[i], targetGoogleCode));
+  }
+  return out;
+}
+
+async function callGoogleGtxSingle(text: string, targetGoogleCode: string): Promise<string> {
   const chunks = splitIntoSentenceChunks(text, 1800);
   const translatedParts: string[] = [];
 
@@ -391,13 +502,13 @@ async function callGoogleGtx(text: string, targetGoogleCode: string): Promise<st
           'User-Agent': 'Mozilla/5.0',
         },
         body: new URLSearchParams({ q: chunks[i] }).toString(),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(12000),
       }
     );
 
     if (res.status === 429) {
-      // Back off from Google GTX for 3 minutes so we route straight to chunked MyMemory
-      googleRateLimitedUntil = Date.now() + 180_000;
+      // Back off from Google GTX for 5 minutes and switch smoothly to Wikimedia MinT
+      googleRateLimitedUntil = Date.now() + 300_000;
       throw new Error('Google GTX rate-limited (HTTP 429)');
     }
 
@@ -422,8 +533,50 @@ async function callGoogleGtx(text: string, targetGoogleCode: string): Promise<st
   return joinTranslatedChunks(translatedParts, targetGoogleCode);
 }
 
+/**
+ * Wikimedia Foundation's official open-source MinT Neural Machine Translation API.
+ * Handles full long academic paragraphs reliably without aggressive IP 429 limits.
+ */
+async function callWikimediaMinT(text: string, targetLang: TargetLanguage): Promise<string> {
+  const mintTarget = WIKIMEDIA_LANG_MAP[targetLang] ?? 'zh';
+  const chunks = splitIntoSentenceChunks(text, 1800);
+  const parts: string[] = [];
+
+  for (const chunk of chunks) {
+    const res = await fetch('https://translate.wmcloud.org/api/translate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Bifolio-Paper-Reader/1.0 (https://github.com/matthew930823/bifolio)',
+      },
+      body: JSON.stringify({
+        source_language: 'en',
+        target_language: mintTarget,
+        content: chunk,
+        format: 'text',
+      }),
+      signal: AbortSignal.timeout(20000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Wikimedia MinT HTTP ${res.status}`);
+    }
+
+    const data = (await res.json()) as { translation?: string };
+    const translated = data?.translation?.trim();
+    if (!translated) {
+      throw new Error('Wikimedia MinT returned empty translation');
+    }
+
+    parts.push(
+      targetLang === 'zh-TW' ? convertSimplifiedToTaiwanTraditional(translated) : translated
+    );
+  }
+
+  return joinTranslatedChunks(parts, targetLang);
+}
+
 async function callMyMemoryChunked(text: string, targetCode: string): Promise<string> {
-  // MyMemory enforces a 500-byte per-request query cap; split cleanly by sentences so 0 text is ever dropped
   const chunks = splitIntoSentenceChunks(text, 420);
   const translatedParts: string[] = [];
 
@@ -436,6 +589,10 @@ async function callMyMemoryChunked(text: string, targetCode: string): Promise<st
     )}&langpair=en|${encodeURIComponent(targetCode)}`;
 
     const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    if (res.status === 429) {
+      myMemoryRateLimitedUntil = Date.now() + 600_000;
+      throw new Error('MyMemory rate-limited (HTTP 429)');
+    }
     if (!res.ok) {
       throw new Error(`Fallback translation HTTP ${res.status}`);
     }
@@ -445,6 +602,7 @@ async function callMyMemoryChunked(text: string, targetCode: string): Promise<st
     };
     const part = data?.responseData?.translatedText?.trim();
     if (!part || /MYMEMORY WARNING:/i.test(part)) {
+      myMemoryRateLimitedUntil = Date.now() + 600_000;
       throw new Error(part || 'Fallback translation returned empty text');
     }
     translatedParts.push(part);
@@ -682,8 +840,9 @@ export function parseBatchJsonTranslations(
 function postProcessAcademicText(text: string, targetLang: TargetLanguage): string {
   let clean = text.replace(/\s+/g, ' ').trim();
   if (targetLang === 'zh-TW' || targetLang === 'zh-CN') {
-    // Tidy stray spaces around CJK punctuation introduced by MT
     clean = clean
+      // Convert stray ASCII commas between CJK characters (common in NMT output)
+      .replace(/([\u4e00-\u9fff])\s*,\s*([\u4e00-\u9fffA-Za-z])/g, '$1，$2')
       .replace(/\s+([，。、；：！？）】」』])/g, '$1')
       .replace(/([（【「『])\s+/g, '$1');
   }
