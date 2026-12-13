@@ -234,6 +234,7 @@ export interface AnnotationRecord {
   id: string;
   paperId: string;
   pageNumber: number;
+  side?: 'original' | 'translated';
   blockId?: string;
   quote: string;
   translation?: string;

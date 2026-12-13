@@ -19,6 +19,8 @@ interface OriginalPdfPageProps {
   onHoverBlock: (blockId: string | null) => void;
   onTextSelection: (payload: {
     pageNumber: number;
+    side: 'original' | 'translated';
+    blockId?: string;
     text: string;
     context?: string;
     rects: NormalizedBox[];
@@ -27,11 +29,11 @@ interface OriginalPdfPageProps {
   }) => void;
 }
 
-const HIGHLIGHT_VAR: Record<HighlightColor, string> = {
-  amber: 'var(--hl-amber)',
-  mint: 'var(--hl-mint)',
-  sky: 'var(--hl-sky)',
-  rose: 'var(--hl-rose)',
+const HIGHLIGHT_SOLID: Record<HighlightColor, string> = {
+  amber: 'var(--hl-solid-amber)',
+  mint: 'var(--hl-solid-mint)',
+  sky: 'var(--hl-solid-sky)',
+  rose: 'var(--hl-solid-rose)',
 };
 
 export function OriginalPdfPage({
@@ -98,6 +100,7 @@ export function OriginalPdfPage({
         if (textLayerDiv) {
           textLayerDiv.innerHTML = '';
           textLayerDiv.style.setProperty('--scale-factor', String(scale));
+          textLayerDiv.style.setProperty('--total-scale-factor', String(scale));
           const pdfjs = await getPdfJs();
           if (cancelled) return;
           const textContent = await page.getTextContent();
@@ -176,6 +179,8 @@ export function OriginalPdfPage({
 
     onTextSelection({
       pageNumber,
+      side: 'original',
+      blockId: matchingBlock?.id,
       text,
       context: matchingBlock?.text,
       rects: normalizedRects,
@@ -258,19 +263,19 @@ export function OriginalPdfPage({
           </div>
         )}
 
-        {/* Saved highlight strokes */}
-        <div className="pointer-events-none absolute inset-0 z-[1]">
+        {/* Saved highlight strokes (non-stacking composite layer so ink never gets drowned) */}
+        <div className="bifolio-highlight-layer z-[1]">
           {annotations.map((ann) =>
             (ann.rects ?? []).map((r, idx) => (
               <div
                 key={`${ann.id}-${idx}`}
-                className="absolute rounded-[2px] mix-blend-multiply dark:mix-blend-screen"
+                className="absolute rounded-[2px]"
                 style={{
                   left: `${r.x * 100}%`,
                   top: `${r.y * 100}%`,
                   width: `${r.width * 100}%`,
                   height: `${r.height * 100}%`,
-                  backgroundColor: HIGHLIGHT_VAR[ann.color],
+                  backgroundColor: HIGHLIGHT_SOLID[ann.color],
                 }}
               />
             ))

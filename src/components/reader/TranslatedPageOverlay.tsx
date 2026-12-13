@@ -4,12 +4,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Check, Copy, Maximize2, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import type {
+  AnnotationRecord,
   BlockTranslationState,
+  HighlightColor,
   LayoutBlock,
+  NormalizedBox,
   PageLayout,
   ThemeId,
 } from '@/types';
 import { sampleBlockBackground } from '@/lib/pdf/bgSampler';
+
+const TRANSLATED_HIGHLIGHT_SOLID: Record<HighlightColor, string> = {
+  amber: '#fde047',
+  mint: '#6ee7b7',
+  sky: '#7dd3fc',
+  rose: '#fda4af',
+};
 
 interface TranslatedPageOverlayProps {
   doc: PDFDocumentProxy;
@@ -20,12 +30,23 @@ interface TranslatedPageOverlayProps {
   layout?: PageLayout;
   theme: ThemeId;
   translations: Map<string, BlockTranslationState>;
+  annotations: AnnotationRecord[];
   activeBlockId: string | null;
   hoveredBlockId: string | null;
   onSelectBlock: (block: LayoutBlock) => void;
   onHoverBlock: (blockId: string | null) => void;
   onRetranslateBlock: (block: LayoutBlock) => void;
   onAddNoteFromBlock: (block: LayoutBlock, translatedText?: string) => void;
+  onTextSelection: (payload: {
+    pageNumber: number;
+    side: 'original' | 'translated';
+    blockId?: string;
+    text: string;
+    context?: string;
+    rects: NormalizedBox[];
+    anchorX: number;
+    anchorY: number;
+  }) => void;
 }
 
 export function TranslatedPageOverlay({
@@ -37,13 +58,16 @@ export function TranslatedPageOverlay({
   layout,
   theme,
   translations,
+  annotations,
   activeBlockId,
   hoveredBlockId,
   onSelectBlock,
   onHoverBlock,
   onRetranslateBlock,
   onAddNoteFromBlock,
+  onTextSelection,
 }: TranslatedPageOverlayProps) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [rendered, setRendered] = useState(false);
   const [bgMap, setBgMap] = useState<Map<string, string>>(new Map());
@@ -123,6 +147,56 @@ export function TranslatedPageOverlay({
 
   const translatableBlocks = layout?.blocks.filter((b) => b.translatable) ?? [];
 
+  const handleMouseUp = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2) return;
+
+    const surface = surfaceRef.current;
+    if (!surface) return;
+
+    const range = sel.getRangeAt(0);
+    if (!surface.contains(range.commonAncestorContainer)) return;
+
+    const surfaceRect = surface.getBoundingClientRect();
+    if (surfaceRect.width === 0 || surfaceRect.height === 0) return;
+
+    const clientRects = Array.from(range.getClientRects()).filter(
+      (r) => r.width > 1 && r.height > 1
+    );
+    if (clientRects.length === 0) return;
+
+    const normalizedRects: NormalizedBox[] = clientRects.map((r) => ({
+      x: Math.max(0, (r.left - surfaceRect.left) / surfaceRect.width),
+      y: Math.max(0, (r.top - surfaceRect.top) / surfaceRect.height),
+      width: Math.min(1, r.width / surfaceRect.width),
+      height: Math.min(1, r.height / surfaceRect.height),
+    }));
+
+    const bounding = range.getBoundingClientRect();
+    const midY = (bounding.top + bounding.height / 2 - surfaceRect.top) / surfaceRect.height;
+    const midX = (bounding.left + bounding.width / 2 - surfaceRect.left) / surfaceRect.width;
+    const matchingBlock = layout?.blocks.find(
+      (b) =>
+        midX >= b.bbox.x - 0.02 &&
+        midX <= b.bbox.x + b.bbox.width + 0.02 &&
+        midY >= b.bbox.y - 0.02 &&
+        midY <= b.bbox.y + b.bbox.height + 0.02
+    );
+
+    onTextSelection({
+      pageNumber,
+      side: 'translated',
+      blockId: matchingBlock?.id,
+      text,
+      context: matchingBlock?.text,
+      rects: normalizedRects,
+      anchorX: bounding.left + bounding.width / 2,
+      anchorY: bounding.top,
+    });
+  };
+
   return (
     <div
       data-page-number={pageNumber}
@@ -133,8 +207,12 @@ export function TranslatedPageOverlay({
         className="relative h-full w-full overflow-hidden rounded-[6px] bg-white"
         style={{ boxShadow: 'var(--page-shadow)' }}
       >
-        {/* Unified theme-filtered surface: canvas + translated overlays transform identically (zero seam in Light / Sepia / Dark) */}
-        <div className="bifolio-pdf-surface relative h-full w-full bg-white">
+        {/* Unified theme-filtered surface: canvas + translated overlays + highlights transform identically */}
+        <div
+          ref={surfaceRef}
+          onMouseUp={handleMouseUp}
+          className="bifolio-pdf-surface relative h-full w-full bg-white"
+        >
           {/* Original PDF canvas retains 100% of figures, charts, formulas, tables, borders & margins */}
           <canvas
             ref={canvasRef}
@@ -160,6 +238,27 @@ export function TranslatedPageOverlay({
                   onExpand={(txt) => setExpandedBlock({ block, text: txt })}
                 />
               ))}
+            </div>
+          )}
+
+          {/* Saved highlights on translated pane (non-stacking light-space multiply composite layer) */}
+          {rendered && annotations.length > 0 && (
+            <div className="bifolio-highlight-layer-lightspace z-[13]">
+              {annotations.map((ann) =>
+                (ann.rects ?? []).map((r, idx) => (
+                  <div
+                    key={`${ann.id}-${idx}`}
+                    className="absolute rounded-[2px]"
+                    style={{
+                      left: `${r.x * 100}%`,
+                      top: `${r.y * 100}%`,
+                      width: `${r.width * 100}%`,
+                      height: `${r.height * 100}%`,
+                      backgroundColor: TRANSLATED_HIGHLIGHT_SOLID[ann.color],
+                    }}
+                  />
+                ))
+              )}
             </div>
           )}
         </div>
@@ -384,13 +483,19 @@ function AdaptiveTranslatedBlock({
     );
   }
 
+  const handleBlockClick = () => {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+    onSelect();
+  };
+
   return (
     <div
       data-block-id={block.id}
-      onClick={onSelect}
+      onClick={handleBlockClick}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
-      className="group absolute cursor-pointer rounded-[3px] transition-shadow duration-150"
+      className="group absolute cursor-text select-text rounded-[3px] transition-shadow duration-150"
       style={{
         left: `calc(${block.bbox.x * 100}% - 2px)`,
         top: `calc(${block.bbox.y * 100}% - 1.5px)`,

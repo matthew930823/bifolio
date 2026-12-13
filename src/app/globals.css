@@ -24,6 +24,10 @@
   --hl-mint: rgba(52, 211, 153, 0.3);
   --hl-sky: rgba(56, 189, 248, 0.3);
   --hl-rose: rgba(251, 113, 133, 0.3);
+  --hl-solid-amber: #fde047;
+  --hl-solid-mint: #6ee7b7;
+  --hl-solid-sky: #7dd3fc;
+  --hl-solid-rose: #fda4af;
   color-scheme: light;
 }
 
@@ -50,6 +54,10 @@
   --hl-mint: rgba(16, 185, 129, 0.25);
   --hl-sky: rgba(14, 165, 233, 0.25);
   --hl-rose: rgba(244, 63, 94, 0.25);
+  --hl-solid-amber: #fcd34d;
+  --hl-solid-mint: #6ee7b7;
+  --hl-solid-sky: #7dd3fc;
+  --hl-solid-rose: #fda4af;
   color-scheme: light;
 }
 
@@ -76,6 +84,10 @@
   --hl-mint: rgba(52, 211, 153, 0.26);
   --hl-sky: rgba(56, 189, 248, 0.28);
   --hl-rose: rgba(251, 113, 133, 0.28);
+  --hl-solid-amber: #facc15;
+  --hl-solid-mint: #34d399;
+  --hl-solid-sky: #38bdf8;
+  --hl-solid-rose: #fb7185;
   color-scheme: dark;
 }
 
@@ -137,15 +149,44 @@ body {
 
 .bifolio-text-layer span,
 .bifolio-text-layer br {
-  color: transparent;
+  color: transparent !important;
   position: absolute;
   white-space: pre;
   cursor: text;
   transform-origin: 0% 0%;
 }
 
-.bifolio-text-layer ::selection {
+.bifolio-text-layer ::selection,
+.bifolio-text-layer *::selection {
   background: rgba(56, 139, 253, 0.28);
+  color: transparent !important;
+}
+
+/* Non-stacking highlighter composite layer:
+   Opaque child strokes inside a single opacity+blend container mean repeated
+   highlights over the same text NEVER darken or drown out the underlying ink! */
+.bifolio-highlight-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  isolation: isolate;
+  opacity: 0.42;
+  mix-blend-mode: multiply;
+}
+
+[data-theme="dark-ink"] .bifolio-highlight-layer {
+  opacity: 0.34;
+  mix-blend-mode: screen;
+}
+
+/* Highlights placed inside `.bifolio-pdf-surface` (light-space pre-filter) always use multiply */
+.bifolio-highlight-layer-lightspace {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  isolation: isolate;
+  opacity: 0.42;
+  mix-blend-mode: multiply;
 }
 
 /* Shimmer loading animation for translating blocks */

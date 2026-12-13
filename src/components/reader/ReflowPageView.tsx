@@ -2,12 +2,27 @@
 
 import { useState } from 'react';
 import { Check, Copy, Eye, MessageSquarePlus, RefreshCw } from 'lucide-react';
-import type { BlockTranslationState, LayoutBlock, PageLayout } from '@/types';
+import type {
+  AnnotationRecord,
+  BlockTranslationState,
+  HighlightColor,
+  LayoutBlock,
+  NormalizedBox,
+  PageLayout,
+} from '@/types';
+
+const REFLOW_HIGHLIGHT_DOT: Record<HighlightColor, string> = {
+  amber: '#facc15',
+  mint: '#34d399',
+  sky: '#38bdf8',
+  rose: '#fb7185',
+};
 
 interface ReflowPageViewProps {
   pageNumber: number;
   layout?: PageLayout;
   translations: Map<string, BlockTranslationState>;
+  annotations: AnnotationRecord[];
   activeBlockId: string | null;
   hoveredBlockId: string | null;
   fontScale: number;
@@ -16,12 +31,23 @@ interface ReflowPageViewProps {
   onRetranslateBlock: (block: LayoutBlock) => void;
   onRetranslatePage: (pageNumber: number) => void;
   onAddNoteFromBlock: (block: LayoutBlock, translatedText?: string) => void;
+  onTextSelection: (payload: {
+    pageNumber: number;
+    side: 'original' | 'translated';
+    blockId?: string;
+    text: string;
+    context?: string;
+    rects: NormalizedBox[];
+    anchorX: number;
+    anchorY: number;
+  }) => void;
 }
 
 export function ReflowPageView({
   pageNumber,
   layout,
   translations,
+  annotations,
   activeBlockId,
   hoveredBlockId,
   fontScale,
@@ -30,6 +56,7 @@ export function ReflowPageView({
   onRetranslateBlock,
   onRetranslatePage,
   onAddNoteFromBlock,
+  onTextSelection,
 }: ReflowPageViewProps) {
   const [revealedOriginals, setRevealedOriginals] = useState<Set<string>>(new Set());
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -49,6 +76,26 @@ export function ReflowPageView({
     navigator.clipboard.writeText(text).catch(() => {});
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 1400);
+  };
+
+  const handleBlockMouseUp = (block: LayoutBlock) => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) return;
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2) return;
+    const range = sel.getRangeAt(0);
+    const bounding = range.getBoundingClientRect();
+
+    onTextSelection({
+      pageNumber,
+      side: 'translated',
+      blockId: block.id,
+      text,
+      context: block.text,
+      rects: [],
+      anchorX: bounding.left + bounding.width / 2,
+      anchorY: bounding.top,
+    });
   };
 
   return (
@@ -98,22 +145,32 @@ export function ReflowPageView({
             const isPending = state?.status === 'pending';
             const showOrig = revealedOriginals.has(block.id);
             const text = state?.text;
+            const blockAnns = annotations.filter((a) => a.blockId === block.id);
 
             return (
               <div
                 key={block.id}
                 data-block-id={block.id}
-                onClick={() => onSelectBlock(block)}
+                onMouseUp={() => handleBlockMouseUp(block)}
+                onClick={() => {
+                  const sel = window.getSelection();
+                  if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+                  onSelectBlock(block);
+                }}
                 onMouseEnter={() => onHoverBlock(block.id)}
                 onMouseLeave={() => onHoverBlock(null)}
-                className="group relative -mx-3 cursor-pointer rounded-lg px-3 py-2 transition-colors"
+                className="group relative -mx-3 cursor-text select-text rounded-lg px-3 py-2 transition-colors"
                 style={{
                   backgroundColor: isActive
                     ? 'var(--accent-soft)'
                     : isHovered
                       ? 'var(--bg-elevated)'
                       : 'transparent',
-                  boxShadow: isActive ? 'inset 2.5px 0 0 var(--accent)' : 'none',
+                  boxShadow: isActive
+                    ? 'inset 2.5px 0 0 var(--accent)'
+                    : blockAnns.length > 0
+                      ? `inset 2.5px 0 0 ${REFLOW_HIGHLIGHT_DOT[blockAnns[blockAnns.length - 1].color]}`
+                      : 'none',
                 }}
               >
                 {/* Hover Actions */}

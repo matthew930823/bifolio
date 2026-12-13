@@ -22,6 +22,8 @@ import type { ExplainResponsePayload } from '@/lib/translation/providers';
 
 export interface ActiveSelectionInfo {
   pageNumber: number;
+  side: 'original' | 'translated';
+  blockId?: string;
   text: string;
   context?: string;
   rects: NormalizedBox[];
@@ -36,6 +38,8 @@ interface SelectionPopoverProps {
   onClose: () => void;
   onSaveAnnotation: (payload: {
     pageNumber: number;
+    side: 'original' | 'translated';
+    blockId?: string;
     quote: string;
     translation?: string;
     note: string;
@@ -99,6 +103,8 @@ export function SelectionPopover({
   const handleQuickHighlight = (color: HighlightColor) => {
     onSaveAnnotation({
       pageNumber: selection.pageNumber,
+      side: selection.side,
+      blockId: selection.blockId,
       quote: selection.text,
       translation: result?.translation,
       note: '',
@@ -112,6 +118,8 @@ export function SelectionPopover({
   const handleSaveNote = () => {
     onSaveAnnotation({
       pageNumber: selection.pageNumber,
+      side: selection.side,
+      blockId: selection.blockId,
       quote: selection.text,
       translation: result?.translation,
       note: noteText.trim(),
@@ -146,7 +154,7 @@ export function SelectionPopover({
             className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           >
             <Languages className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>查譯 / 解析</span>
+            <span>{selection.side === 'translated' ? '概念解析' : '查譯 / 解析'}</span>
           </button>
 
           <div className="mx-0.5 h-4 w-[1px] bg-[var(--border-hairline)]" />

@@ -595,9 +595,10 @@ export function ReaderWorkspace({
     return () => window.removeEventListener('mousedown', onMouseDown);
   }, []);
 
-  // Annotations CRUD
+  // Annotations CRUD (smart deduplication when re-highlighting the exact same span)
   const handleSaveAnnotation = async (payload: {
     pageNumber: number;
+    side?: 'original' | 'translated';
     blockId?: string;
     quote: string;
     translation?: string;
@@ -606,12 +607,39 @@ export function ReaderWorkspace({
     rects?: NormalizedBox[];
   }) => {
     const now = Date.now();
+    const side = payload.side ?? 'original';
+    const normalizedQuote = payload.quote.trim();
+
+    // If re-highlighting the same excerpt on the same page & side, update color/note instead of stacking duplicates
+    const existing = annotations.find(
+      (a) =>
+        a.pageNumber === payload.pageNumber &&
+        (a.side ?? 'original') === side &&
+        a.quote.trim() === normalizedQuote
+    );
+
+    if (existing) {
+      const updated: AnnotationRecord = {
+        ...existing,
+        color: payload.color,
+        note: payload.note ? payload.note : existing.note,
+        translation: payload.translation || existing.translation,
+        rects: payload.rects && payload.rects.length > 0 ? payload.rects : existing.rects,
+        updatedAt: now,
+      };
+      await saveAnnotation(updated);
+      setAnnotations((prev) => prev.map((item) => (item.id === existing.id ? updated : item)));
+      showToast(payload.note ? '已更新重點與筆記' : '已更新標記顏色');
+      return;
+    }
+
     const record: AnnotationRecord = {
       id: `ann-${now}-${Math.random().toString(36).slice(2, 7)}`,
       paperId: paper.id,
       pageNumber: payload.pageNumber,
+      side,
       blockId: payload.blockId,
-      quote: payload.quote,
+      quote: normalizedQuote,
       translation: payload.translation,
       note: payload.note,
       color: payload.color,
@@ -642,9 +670,10 @@ export function ReaderWorkspace({
   const handleAddNoteFromBlock = (block: LayoutBlock, translatedText?: string) => {
     handleSaveAnnotation({
       pageNumber: block.pageNumber,
+      side: 'translated',
       blockId: block.id,
-      quote: block.text,
-      translation: translatedText,
+      quote: translatedText || block.text,
+      translation: translatedText ? block.text : undefined,
       note: '',
       color: 'amber',
       rects: [block.bbox],
@@ -980,7 +1009,9 @@ export function ReaderWorkspace({
                       layout={layouts.get(p)}
                       activeBlockId={activeBlockId}
                       hoveredBlockId={hoveredBlockId}
-                      annotations={annotations.filter((a) => a.pageNumber === p)}
+                      annotations={annotations.filter(
+                        (a) => a.pageNumber === p && (a.side ?? 'original') === 'original'
+                      )}
                       onSelectBlock={(b) => handleSelectBlock(b, 'left')}
                       onHoverBlock={setHoveredBlockId}
                       onTextSelection={setSelectionInfo}
@@ -1035,9 +1066,9 @@ export function ReaderWorkspace({
                       正在翻譯第 {currentPage} 頁...
                     </span>
                   ) : (
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      懸停段落可單獨重譯或記筆記
-                    </span>
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        反白譯文可劃重點與記筆記 · 懸停可單獨重譯
+                      </span>
                   )}
                 </div>
 
@@ -1055,12 +1086,16 @@ export function ReaderWorkspace({
                           layout={layouts.get(p)}
                           theme={settings.theme}
                           translations={translations}
+                          annotations={annotations.filter(
+                            (a) => a.pageNumber === p && a.side === 'translated'
+                          )}
                           activeBlockId={activeBlockId}
                           hoveredBlockId={hoveredBlockId}
                           onSelectBlock={(b) => handleSelectBlock(b, 'right')}
                           onHoverBlock={setHoveredBlockId}
                           onRetranslateBlock={handleRetranslateBlock}
                           onAddNoteFromBlock={handleAddNoteFromBlock}
+                          onTextSelection={setSelectionInfo}
                         />
                       );
                     })
@@ -1070,6 +1105,9 @@ export function ReaderWorkspace({
                         pageNumber={p}
                         layout={layouts.get(p)}
                         translations={translations}
+                        annotations={annotations.filter(
+                          (a) => a.pageNumber === p && a.side === 'translated'
+                        )}
                         activeBlockId={activeBlockId}
                         hoveredBlockId={hoveredBlockId}
                         fontScale={settings.reflowFontScale}
@@ -1078,6 +1116,7 @@ export function ReaderWorkspace({
                         onRetranslateBlock={handleRetranslateBlock}
                         onRetranslatePage={(pn) => translatePage(pn, true)}
                         onAddNoteFromBlock={handleAddNoteFromBlock}
+                        onTextSelection={setSelectionInfo}
                       />
                     ))}
               </section>

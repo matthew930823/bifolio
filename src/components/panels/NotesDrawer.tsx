@@ -152,7 +152,7 @@ export function NotesDrawer({
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: COLOR_DOT[ann.color].bg }}
                     />
-                    Page {ann.pageNumber}
+                    Page {ann.pageNumber} · {ann.side === 'translated' ? '譯文' : '原文'}
                   </button>
 
                   <div className="flex items-center gap-0.5">

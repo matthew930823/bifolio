@@ -52,7 +52,7 @@ export default function RootLayout({
       className={`${inter.variable} ${notoSansTC.variable} ${newsreader.variable} ${notoSerifTC.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
-      <body className="antialiased selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]">
+      <body className="antialiased selection:bg-[var(--accent-soft)]">
         {children}
       </body>
     </html>
