@@ -1,6 +1,6 @@
 import type { LayoutBlock, LayoutBlockKind, NormalizedBox, PageLayout } from '@/types';
 
-export const LAYOUT_ANALYZER_VERSION = 3;
+export const LAYOUT_ANALYZER_VERSION = 4;
 
 export interface RawTextItem {
   str: string;
@@ -937,13 +937,16 @@ function finalizeDraftBlock(
     weightSum += w;
   }
 
-  // De-hyphenate wrapped English lines cleanly
+  // De-hyphenate wrapped English lines and seamlessly rejoin line-wrapped URLs
   let joined = '';
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i].text.trim();
     if (i === 0) {
       joined = t;
+    } else if (isWrappedUrlContinuation(joined, t)) {
+      joined = joined + t;
     } else if (/[a-zA-Z]-$/.test(joined) && /^[a-z]/.test(t)) {
+      // Remove line-break hyphen
       joined = joined.slice(0, -1) + t;
     } else {
       joined += ' ' + t;
@@ -960,6 +963,8 @@ function finalizeDraftBlock(
       return map[ch] ?? ch;
     })
     .replace(/\s*´\s*/g, '')
+    // Repair stray spaces right after protocol (e.g. "https: //arxiv.org")
+    .replace(/(https?:)\s+\/\//gi, '$1//')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -1013,6 +1018,31 @@ function finalizeDraftBlock(
     indentRatio,
     isTabular: lines.some((l) => l.isTabularRow),
   };
+}
+
+function isWrappedUrlContinuation(prevJoined: string, nextLine: string): boolean {
+  const urlTail = prevJoined.match(/(?:https?:\/\/|www\.)[^\s]+$/i);
+  if (!urlTail) return false;
+  const tail = urlTail[0];
+
+  // If the URL ended on a delimiter (e.g. "https://github." or ".../repo/"), join directly
+  if (/[./\-_:?&=~#]$/.test(tail)) {
+    const firstToken = nextLine.split(/\s+/)[0] ?? '';
+    // Avoid swallowing a normal new sentence starting after a complete URL ending in "."
+    const isCompleteUrl = /\.[a-z]{2,}\/[^\s]*\.$/i.test(tail);
+    const looksLikeNewSentence = /^[A-Z][a-z]+$/.test(firstToken) && !/[/_.-]/.test(firstToken);
+    if (isCompleteUrl && looksLikeNewSentence) {
+      return false;
+    }
+    return true;
+  }
+
+  // Or if the next line itself starts with a path/domain fragment like "/repo" or ".com/..."
+  if (/^(\/|\.[a-z]{2,})/i.test(nextLine)) {
+    return true;
+  }
+
+  return false;
 }
 
 function classifyBlockKind(

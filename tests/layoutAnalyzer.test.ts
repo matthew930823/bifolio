@@ -134,4 +134,23 @@ describe('PDF multi-column layout analyzer', () => {
     const refsEnabled = enabledRes.layout.blocks.filter((b) => b.kind === 'reference');
     expect(refsEnabled.every((b) => b.translatable)).toBe(true);
   });
+
+  it('rejoins line-wrapped URLs without inserting a space after dots or slashes', () => {
+    const items: RawTextItem[] = [
+      makeLine('Code and data are available at https://github.', 0.09, 0.72, 0.37),
+      makeLine('com/OSU-NLP-Group/HippoRAG. Further experiments', 0.09, 0.735, 0.38),
+      makeLine('validate our approach across benchmarks.', 0.09, 0.75, 0.34),
+    ];
+
+    const { layout } = analyzePageLayout({
+      pageNumber: 1,
+      width: 612,
+      height: 792,
+      items,
+    });
+
+    const block = layout.blocks.find((b) => b.text.includes('Code and data'));
+    expect(block?.text).toContain('https://github.com/OSU-NLP-Group/HippoRAG.');
+    expect(block?.text).not.toContain('github. com');
+  });
 });

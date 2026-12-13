@@ -38,24 +38,42 @@ export function hashGlossary(entries: GlossaryEntry[]): string {
 }
 
 /**
- * Replaces glossary terms with translator-safe placeholders before calling
- * machine-translation engines, guaranteeing exact term preservation even in Free mode.
+ * Replaces URLs, emails, and glossary terms with translator-safe placeholders before
+ * calling machine-translation engines, guaranteeing intact URLs and exact term preservation.
  */
 export function protectGlossaryTerms(
   text: string,
   entries: GlossaryEntry[]
 ): ProtectedTextResult {
-  if (!entries || entries.length === 0 || !text) {
+  if (!text) {
     return { protectedText: text, replacements: [] };
   }
 
-  // Sort longest source first so "Knowledge Graph" matches before "Graph"
+  let working = text;
+  const replacements: Array<{ token: string; replacement: string }> = [];
+
+  // 1. Always protect URLs and email addresses first so MT never breaks or splits on ".com/"
+  const urlOrEmailRe = /(?:https?:\/\/[^\s<>()]+|www\.[^\s<>()]+|\b[\w.+-]+@[\w-]+\.[\w.-]+\b)/gi;
+  working = working.replace(urlOrEmailRe, (rawMatch) => {
+    // Keep sentence-ending punctuation outside the protected URL token
+    const trailingPunctMatch = rawMatch.match(/[.,;:!?)\]]+$/);
+    const trailingPunct = trailingPunctMatch ? trailingPunctMatch[0] : '';
+    const cleanUrl = trailingPunct ? rawMatch.slice(0, -trailingPunct.length) : rawMatch;
+    if (!cleanUrl) return rawMatch;
+
+    const token = `BFURL${replacements.length}X`;
+    replacements.push({ token, replacement: cleanUrl });
+    return `${token}${trailingPunct}`;
+  });
+
+  if (!entries || entries.length === 0) {
+    return { protectedText: working, replacements };
+  }
+
+  // 2. Sort longest glossary source first so "Knowledge Graph" matches before "Graph"
   const sorted = [...entries]
     .filter((e) => e.source.trim().length > 0)
     .sort((a, b) => b.source.length - a.source.length);
-
-  let working = text;
-  const replacements: Array<{ token: string; replacement: string }> = [];
 
   for (const entry of sorted) {
     const escaped = escapeRegExp(entry.source.trim());

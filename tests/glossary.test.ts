@@ -72,6 +72,17 @@ describe('Glossary protection & hashing', () => {
     expect(hashGlossary([])).toBe('none');
   });
 
+  it('protects URLs and emails intact even when glossary is empty', () => {
+    const text = 'Code and data are available at https://github.com/OSU-NLP-Group/HippoRAG.';
+    const { protectedText, replacements } = protectGlossaryTerms(text, []);
+    expect(protectedText).not.toContain('github.com');
+    expect(protectedText).toMatch(/BFURL0X\.$/);
+
+    const simulated = protectedText.replace('Code and data are available at', '程式碼與資料可於以下網址取得：');
+    const restored = restoreGlossaryTerms(simulated, replacements);
+    expect(restored).toBe('程式碼與資料可於以下網址取得： https://github.com/OSU-NLP-Group/HippoRAG.');
+  });
+
   it('formats clear system prompt instructions for LLMs', () => {
     const prompt = buildGlossaryPromptInstructions(SAMPLE_ENTRIES);
     expect(prompt).toContain('Keep "RAG" untranslated');
