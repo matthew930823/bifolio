@@ -4,6 +4,7 @@
   "description": "Layout-preserving bilingual academic paper reader — side-by-side original PDF and translated view with zero-config and BYOK AI translation.",
   "private": false,
   "license": "MIT",
+  "packageManager": "pnpm@12.18.0",
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
