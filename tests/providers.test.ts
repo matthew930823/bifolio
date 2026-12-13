@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   extractJsonObject,
   parseBatchJsonTranslations,
+  splitIntoSentenceChunks,
 } from '@/lib/translation/providers';
 
 describe('Translation provider JSON extraction & batch alignment', () => {
@@ -30,5 +31,21 @@ describe('Translation provider JSON extraction & batch alignment', () => {
       { id: 'p1-b2', translatedText: '第二段' },
       { id: 'p1-b3', translatedText: 'Third block' },
     ]);
+  });
+
+  it('splits long paragraphs on sentence boundaries without dropping a single word', () => {
+    const sentences = Array.from(
+      { length: 12 },
+      (_, i) => `Sentence number ${i + 1} evaluates BFTRM0X performance on continual learning benchmarks.`
+    );
+    const full = sentences.join(' ');
+    expect(full.length).toBeGreaterThan(800);
+
+    const chunks = splitIntoSentenceChunks(full, 420);
+    expect(chunks.length).toBeGreaterThanOrEqual(3);
+    for (const c of chunks) {
+      expect(c.length).toBeLessThanOrEqual(420);
+    }
+    expect(chunks.join(' ')).toBe(full);
   });
 });

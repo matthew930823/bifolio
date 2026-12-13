@@ -256,6 +256,64 @@ function matchStandardAcademicHeading(
   return `${prefix}${mapped[targetLang]}`;
 }
 
+let googleRateLimitedUntil = 0;
+
+/**
+ * Splits long text into sentence-aligned chunks <= maxChars without breaking
+ * words or glossary placeholder tokens (e.g. BFTRM0X).
+ */
+export function splitIntoSentenceChunks(text: string, maxChars: number): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return [clean];
+
+  // Split on sentence boundaries while keeping trailing punctuation attached
+  const sentences = clean.match(/[^.!?。！？;]+(?:[.!?。！？;]+["')\]\d]*|$)/g) ?? [clean];
+  const chunks: string[] = [];
+  let current = '';
+
+  const pushOversized = (segment: string) => {
+    const words = segment.trim().split(/\s+/);
+    let buf = '';
+    for (const w of words) {
+      if (!buf) {
+        buf = w;
+      } else if (buf.length + 1 + w.length <= maxChars) {
+        buf += ' ' + w;
+      } else {
+        chunks.push(buf);
+        buf = w;
+      }
+    }
+    if (buf) chunks.push(buf);
+  };
+
+  for (const rawSentence of sentences) {
+    const sentence = rawSentence.trim();
+    if (!sentence) continue;
+
+    if (sentence.length > maxChars) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      pushOversized(sentence);
+      continue;
+    }
+
+    if (!current) {
+      current = sentence;
+    } else if (current.length + 1 + sentence.length <= maxChars) {
+      current += ' ' + sentence;
+    } else {
+      chunks.push(current);
+      current = sentence;
+    }
+  }
+
+  if (current) chunks.push(current);
+  return chunks.length > 0 ? chunks : [clean];
+}
+
 async function translateWithFreeEngine(
   blocks: TranslateBlockInput[],
   targetLang: TargetLanguage,
@@ -263,9 +321,9 @@ async function translateWithFreeEngine(
 ): Promise<TranslateResponseItem[]> {
   const lang = getLanguageOption(targetLang);
 
-  // Translate blocks with bounded concurrency (4 at a time) for speed and stability
+  // Bounded concurrency (2) avoids triggering aggressive IP rate limits on free endpoints
   const results: TranslateResponseItem[] = new Array(blocks.length);
-  const concurrency = 4;
+  const concurrency = 2;
   let cursor = 0;
 
   async function worker() {
@@ -284,11 +342,16 @@ async function translateWithFreeEngine(
       const { protectedText, replacements } = protectGlossaryTerms(block.text, glossary);
 
       let translated = '';
-      try {
-        translated = await callGoogleGtx(protectedText, lang.googleCode);
-      } catch {
-        // Fallback to MyMemory free API if GTX is unavailable
-        translated = await callMyMemory(protectedText, lang.googleCode);
+      const googleAvailable = Date.now() >= googleRateLimitedUntil;
+
+      if (googleAvailable) {
+        try {
+          translated = await callGoogleGtx(protectedText, lang.googleCode);
+        } catch {
+          translated = await callMyMemoryChunked(protectedText, lang.googleCode);
+        }
+      } else {
+        translated = await callMyMemoryChunked(protectedText, lang.googleCode);
       }
 
       const restored = restoreGlossaryTerms(translated, replacements);
@@ -304,69 +367,96 @@ async function translateWithFreeEngine(
 }
 
 async function callGoogleGtx(text: string, targetGoogleCode: string): Promise<string> {
-  // Split very long paragraphs gracefully to avoid GET/POST length quirks
-  if (text.length > 3600) {
-    const mid = text.lastIndexOf('. ', Math.floor(text.length / 2));
-    const cut = mid > 200 ? mid + 2 : Math.floor(text.length / 2);
-    const [a, b] = await Promise.all([
-      callGoogleGtx(text.slice(0, cut), targetGoogleCode),
-      callGoogleGtx(text.slice(cut), targetGoogleCode),
-    ]);
-    return `${a}${b}`;
-  }
+  const chunks = splitIntoSentenceChunks(text, 1800);
+  const translatedParts: string[] = [];
 
-  const params = new URLSearchParams({
-    client: 'gtx',
-    sl: 'auto',
-    tl: targetGoogleCode,
-    dt: 't',
-  });
-
-  const res = await fetch(
-    `https://translate.googleapis.com/translate_a/single?${params.toString()}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'User-Agent': 'Mozilla/5.0',
-      },
-      body: new URLSearchParams({ q: text }).toString(),
-      signal: AbortSignal.timeout(15000),
+  for (let i = 0; i < chunks.length; i++) {
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, 120));
     }
-  );
 
-  if (!res.ok) {
-    throw new Error(`Free translation service HTTP ${res.status}`);
+    const params = new URLSearchParams({
+      client: 'gtx',
+      sl: 'auto',
+      tl: targetGoogleCode,
+      dt: 't',
+    });
+
+    const res = await fetch(
+      `https://translate.googleapis.com/translate_a/single?${params.toString()}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'User-Agent': 'Mozilla/5.0',
+        },
+        body: new URLSearchParams({ q: chunks[i] }).toString(),
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+
+    if (res.status === 429) {
+      // Back off from Google GTX for 3 minutes so we route straight to chunked MyMemory
+      googleRateLimitedUntil = Date.now() + 180_000;
+      throw new Error('Google GTX rate-limited (HTTP 429)');
+    }
+
+    if (!res.ok) {
+      throw new Error(`Free translation service HTTP ${res.status}`);
+    }
+
+    const data = (await res.json()) as unknown;
+    if (!Array.isArray(data) || !Array.isArray(data[0])) {
+      throw new Error('Unexpected response format from Google GTX');
+    }
+
+    const segments = data[0] as Array<[string, ...unknown[]]>;
+    translatedParts.push(
+      segments
+        .map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : ''))
+        .join('')
+        .trim()
+    );
   }
 
-  const data = (await res.json()) as unknown;
-  if (!Array.isArray(data) || !Array.isArray(data[0])) {
-    throw new Error('Unexpected response format from Google GTX');
-  }
-
-  const segments = data[0] as Array<[string, ...unknown[]]>;
-  return segments
-    .map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : ''))
-    .join('')
-    .trim();
+  return joinTranslatedChunks(translatedParts, targetGoogleCode);
 }
 
-async function callMyMemory(text: string, targetCode: string): Promise<string> {
-  const safeText = text.slice(0, 480);
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
-    safeText
-  )}&langpair=en|${encodeURIComponent(targetCode)}`;
+async function callMyMemoryChunked(text: string, targetCode: string): Promise<string> {
+  // MyMemory enforces a 500-byte per-request query cap; split cleanly by sentences so 0 text is ever dropped
+  const chunks = splitIntoSentenceChunks(text, 420);
+  const translatedParts: string[] = [];
 
-  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
-  if (!res.ok) {
-    throw new Error(`Fallback translation HTTP ${res.status}`);
+  for (let i = 0; i < chunks.length; i++) {
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      chunks[i]
+    )}&langpair=en|${encodeURIComponent(targetCode)}`;
+
+    const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    if (!res.ok) {
+      throw new Error(`Fallback translation HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      responseStatus?: number;
+      responseData?: { translatedText?: string };
+    };
+    const part = data?.responseData?.translatedText?.trim();
+    if (!part || /MYMEMORY WARNING:/i.test(part)) {
+      throw new Error(part || 'Fallback translation returned empty text');
+    }
+    translatedParts.push(part);
   }
-  const data = (await res.json()) as { responseData?: { translatedText?: string } };
-  const translated = data?.responseData?.translatedText?.trim();
-  if (!translated) {
-    throw new Error('Fallback translation returned empty text');
-  }
-  return translated;
+
+  return joinTranslatedChunks(translatedParts, targetCode);
+}
+
+function joinTranslatedChunks(parts: string[], targetCode: string): string {
+  const isCjk =
+    targetCode.startsWith('zh') || targetCode === 'ja' || targetCode === 'ko';
+  return parts.join(isCjk ? '' : ' ').trim();
 }
 
 // ---------------------------------------------------------------------------
