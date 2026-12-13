@@ -1,22 +1,22 @@
 @echo off
-chcp 65001 >nul
-title Bifolio — 原排版雙語學術論文閱讀器
+setlocal
+title Bifolio Paper Reader
 cd /d "%~dp0"
+chcp 65001 >nul
 
 where node >nul 2>nul
 if errorlevel 1 (
   echo.
-  echo [Bifolio] 尚未偵測到 Node.js！
-  echo 請先安裝 Node.js 20 以上版本：https://nodejs.org/
-  echo 安裝完成後重新雙擊本檔案即可一鍵啟動。
+  echo [Bifolio] Node.js was not found.
+  echo Please install Node.js 20+ from https://nodejs.org/
   echo.
   pause
   exit /b 1
 )
 
-node "%~dp0scripts\launch.mjs" %*
+node scripts\launch.mjs %*
 if errorlevel 1 (
   echo.
-  echo [Bifolio] 啟動中斷，請查看上方訊息。
+  echo [Bifolio] Startup failed. See details above.
   pause
 )
