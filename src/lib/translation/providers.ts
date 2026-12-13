@@ -1,0 +1,555 @@
+import {
+  PROVIDER_PRESETS,
+  TARGET_LANGUAGES,
+  type GlossaryEntry,
+  type TargetLanguage,
+  type TranslationProviderId,
+} from '@/types';
+import {
+  buildGlossaryPromptInstructions,
+  protectGlossaryTerms,
+  restoreGlossaryTerms,
+} from './glossary';
+
+export interface TranslateBlockInput {
+  id: string;
+  text: string;
+  kind?: string;
+}
+
+export interface TranslateRequestPayload {
+  blocks: TranslateBlockInput[];
+  targetLang: TargetLanguage;
+  provider: TranslationProviderId;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  glossary?: GlossaryEntry[];
+}
+
+export interface TranslateResponseItem {
+  id: string;
+  translatedText: string;
+}
+
+export interface ExplainRequestPayload {
+  text: string;
+  context?: string;
+  targetLang: TargetLanguage;
+  provider: TranslationProviderId;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  glossary?: GlossaryEntry[];
+}
+
+export interface ExplainResponsePayload {
+  translation: string;
+  explanation: string;
+  keyTerms: Array<{ term: string; meaning: string }>;
+  usedLlm: boolean;
+}
+
+function getLanguageOption(code: TargetLanguage) {
+  return TARGET_LANGUAGES.find((l) => l.code === code) ?? TARGET_LANGUAGES[0];
+}
+
+function resolveApiKey(provider: TranslationProviderId, clientKey?: string): string {
+  const trimmed = clientKey?.trim();
+  if (trimmed) return trimmed;
+
+  // Optional server environment fallbacks
+  switch (provider) {
+    case 'openai':
+      return process.env.OPENAI_API_KEY ?? '';
+    case 'gemini':
+      return process.env.GEMINI_API_KEY ?? '';
+    case 'anthropic':
+      return process.env.ANTHROPIC_API_KEY ?? '';
+    case 'deepseek':
+      return process.env.DEEPSEEK_API_KEY ?? '';
+    default:
+      return '';
+  }
+}
+
+export async function executeBatchTranslation(
+  payload: TranslateRequestPayload
+): Promise<TranslateResponseItem[]> {
+  const { blocks, targetLang, provider, glossary = [] } = payload;
+  if (!blocks || blocks.length === 0) return [];
+
+  if (provider === 'free') {
+    return translateWithFreeEngine(blocks, targetLang, glossary);
+  }
+
+  const preset = PROVIDER_PRESETS[provider];
+  const apiKey = resolveApiKey(provider, payload.apiKey);
+  const model = payload.model?.trim() || preset.defaultModel;
+  const baseUrl =
+    payload.baseUrl?.trim() ||
+    (provider === 'ollama' ? process.env.OLLAMA_BASE_URL || preset.defaultBaseUrl : preset.defaultBaseUrl);
+
+  if (preset.requiresKey && !apiKey) {
+    throw new Error(`尚未設定 ${preset.name} 的 API Key，請於「翻譯設定」中填入，或切換至「免費引擎」。`);
+  }
+
+  const systemPrompt = buildAcademicSystemPrompt(targetLang, glossary);
+
+  // Chunk into batches of up to 8 blocks / 4500 chars so LLMs keep strict JSON alignment
+  const chunks = chunkBlocks(blocks, 8, 4500);
+  const results: TranslateResponseItem[] = [];
+
+  for (const chunk of chunks) {
+    const userPrompt = JSON.stringify(
+      {
+        blocks: chunk.map((b) => ({ id: b.id, kind: b.kind ?? 'paragraph', text: b.text })),
+      },
+      null,
+      2
+    );
+
+    let rawContent = '';
+    if (provider === 'gemini') {
+      rawContent = await callGeminiJson({ apiKey, model, systemPrompt, userPrompt });
+    } else if (provider === 'anthropic') {
+      rawContent = await callAnthropicJson({ apiKey, model, systemPrompt, userPrompt });
+    } else {
+      rawContent = await callOpenAiCompatibleJson({
+        apiKey,
+        model,
+        baseUrl,
+        systemPrompt,
+        userPrompt,
+      });
+    }
+
+    const parsed = parseBatchJsonTranslations(rawContent, chunk);
+    results.push(...parsed);
+  }
+
+  return results;
+}
+
+export async function executeAcademicExplain(
+  payload: ExplainRequestPayload
+): Promise<ExplainResponsePayload> {
+  const { text, context, targetLang, provider, glossary = [] } = payload;
+  const lang = getLanguageOption(targetLang);
+
+  if (provider === 'free') {
+    const [translated] = await translateWithFreeEngine(
+      [{ id: 'sel', text }],
+      targetLang,
+      glossary
+    );
+    const matchedGlossary = glossary
+      .filter((g) => text.toLowerCase().includes(g.source.toLowerCase()))
+      .map((g) => ({
+        term: g.source,
+        meaning: g.note || (g.mode === 'keep' ? '術語庫鎖定保留原文' : g.target),
+      }));
+
+    return {
+      translation: translated?.translatedText ?? text,
+      explanation:
+        '目前使用「免費翻譯引擎」，已為您完成即時翻譯。若想取得針對論文上下文的白話概念解析與術語拆解，可於右上角「翻譯設定」填入 Gemini / OpenAI / DeepSeek 或本機 Ollama。',
+      keyTerms: matchedGlossary,
+      usedLlm: false,
+    };
+  }
+
+  const preset = PROVIDER_PRESETS[provider];
+  const apiKey = resolveApiKey(provider, payload.apiKey);
+  const model = payload.model?.trim() || preset.defaultModel;
+  const baseUrl =
+    payload.baseUrl?.trim() ||
+    (provider === 'ollama' ? process.env.OLLAMA_BASE_URL || preset.defaultBaseUrl : preset.defaultBaseUrl);
+
+  if (preset.requiresKey && !apiKey) {
+    throw new Error(`請先設定 ${preset.name} API Key，或切換回免費引擎。`);
+  }
+
+  const systemPrompt = `You are a brilliant academic research mentor.
+Given an excerpt selected by a reader from a research paper (and optional surrounding context), respond ONLY with valid JSON matching this schema:
+{
+  "translation": "Accurate, natural ${lang.label} (${lang.nativeName}) translation of the selected excerpt.",
+  "explanation": "Concise, clear plain-language explanation in ${lang.label} (${lang.nativeName}) of what this means technically and why it matters in the paper (2-4 sentences).",
+  "keyTerms": [{"term": "Original term", "meaning": "Brief explanation in ${lang.nativeName}"}]
+}${buildGlossaryPromptInstructions(glossary)}`;
+
+  const userPrompt = context
+    ? `Selected excerpt:\n"${text}"\n\nSurrounding context:\n"${context.slice(0, 1200)}"`
+    : `Selected excerpt:\n"${text}"`;
+
+  let raw = '';
+  if (provider === 'gemini') {
+    raw = await callGeminiJson({ apiKey, model, systemPrompt, userPrompt });
+  } else if (provider === 'anthropic') {
+    raw = await callAnthropicJson({ apiKey, model, systemPrompt, userPrompt });
+  } else {
+    raw = await callOpenAiCompatibleJson({
+      apiKey,
+      model,
+      baseUrl,
+      systemPrompt,
+      userPrompt,
+    });
+  }
+
+  const json = extractJsonObject(raw);
+  return {
+    translation: typeof json?.translation === 'string' ? json.translation : text,
+    explanation: typeof json?.explanation === 'string' ? json.explanation : raw.trim(),
+    keyTerms: Array.isArray(json?.keyTerms)
+      ? json.keyTerms
+          .filter(
+            (item: unknown): item is { term: string; meaning: string } =>
+              Boolean(item) &&
+              typeof (item as Record<string, unknown>).term === 'string' &&
+              typeof (item as Record<string, unknown>).meaning === 'string'
+          )
+          .slice(0, 5)
+      : [],
+    usedLlm: true,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Built-in Free Engine (Google Translate GTX + MyMemory Resilient Fallback)
+// ---------------------------------------------------------------------------
+
+async function translateWithFreeEngine(
+  blocks: TranslateBlockInput[],
+  targetLang: TargetLanguage,
+  glossary: GlossaryEntry[]
+): Promise<TranslateResponseItem[]> {
+  const lang = getLanguageOption(targetLang);
+
+  // Translate blocks with bounded concurrency (4 at a time) for speed and stability
+  const results: TranslateResponseItem[] = new Array(blocks.length);
+  const concurrency = 4;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < blocks.length) {
+      const idx = cursor++;
+      const block = blocks[idx];
+      const { protectedText, replacements } = protectGlossaryTerms(block.text, glossary);
+
+      let translated = '';
+      try {
+        translated = await callGoogleGtx(protectedText, lang.googleCode);
+      } catch {
+        // Fallback to MyMemory free API if GTX is unavailable
+        translated = await callMyMemory(protectedText, lang.googleCode);
+      }
+
+      const restored = restoreGlossaryTerms(translated, replacements);
+      results[idx] = {
+        id: block.id,
+        translatedText: postProcessAcademicText(restored, targetLang),
+      };
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, blocks.length) }, () => worker()));
+  return results;
+}
+
+async function callGoogleGtx(text: string, targetGoogleCode: string): Promise<string> {
+  // Split very long paragraphs gracefully to avoid GET/POST length quirks
+  if (text.length > 3600) {
+    const mid = text.lastIndexOf('. ', Math.floor(text.length / 2));
+    const cut = mid > 200 ? mid + 2 : Math.floor(text.length / 2);
+    const [a, b] = await Promise.all([
+      callGoogleGtx(text.slice(0, cut), targetGoogleCode),
+      callGoogleGtx(text.slice(cut), targetGoogleCode),
+    ]);
+    return `${a}${b}`;
+  }
+
+  const params = new URLSearchParams({
+    client: 'gtx',
+    sl: 'auto',
+    tl: targetGoogleCode,
+    dt: 't',
+  });
+
+  const res = await fetch(
+    `https://translate.googleapis.com/translate_a/single?${params.toString()}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        'User-Agent': 'Mozilla/5.0',
+      },
+      body: new URLSearchParams({ q: text }).toString(),
+      signal: AbortSignal.timeout(15000),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`Free translation service HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as unknown;
+  if (!Array.isArray(data) || !Array.isArray(data[0])) {
+    throw new Error('Unexpected response format from Google GTX');
+  }
+
+  const segments = data[0] as Array<[string, ...unknown[]]>;
+  return segments
+    .map((seg) => (typeof seg?.[0] === 'string' ? seg[0] : ''))
+    .join('')
+    .trim();
+}
+
+async function callMyMemory(text: string, targetCode: string): Promise<string> {
+  const safeText = text.slice(0, 480);
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+    safeText
+  )}&langpair=en|${encodeURIComponent(targetCode)}`;
+
+  const res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!res.ok) {
+    throw new Error(`Fallback translation HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { responseData?: { translatedText?: string } };
+  const translated = data?.responseData?.translatedText?.trim();
+  if (!translated) {
+    throw new Error('Fallback translation returned empty text');
+  }
+  return translated;
+}
+
+// ---------------------------------------------------------------------------
+// BYOK LLM Providers (OpenAI-Compatible, Gemini, Anthropic)
+// ---------------------------------------------------------------------------
+
+function buildAcademicSystemPrompt(targetLang: TargetLanguage, glossary: GlossaryEntry[]): string {
+  const lang = getLanguageOption(targetLang);
+  return `You are an expert academic paper translator specializing in computer science, AI, physics, and engineering literature.
+Translate each input text block into natural, precise, publication-quality ${lang.label} (${lang.nativeName}).
+
+Strict Rules:
+1. Preserve academic tone, clarity, and conciseness so translations fit cleanly into the original two-column PDF layout without excessive verbosity.
+2. Keep inline mathematical symbols, variable names, citations (e.g., "(Haveliwala, 2002)", "[12]"), model names, and dataset names accurate.
+3. For figure/table captions (e.g., "Figure 1.", "Table 2."), keep the numbered prefix clear (e.g., "圖 1." / "表 2." for Chinese, or localized equivalent).
+4. Return ONLY a valid JSON object matching this exact schema with NO extra prose:
+{"translations": [{"id": "<same id>", "text": "<translated text>"}]}
+5. Every input block ID must appear exactly once in the output array.${buildGlossaryPromptInstructions(glossary)}`;
+}
+
+async function callOpenAiCompatibleJson(opts: {
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<string> {
+  const endpoint = `${opts.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (opts.apiKey) {
+    headers.Authorization = `Bearer ${opts.apiKey}`;
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: opts.model,
+      temperature: 0.2,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: opts.systemPrompt },
+        { role: 'user', content: opts.userPrompt },
+      ],
+    }),
+    signal: AbortSignal.timeout(45000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`LLM API 錯誤 (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) {
+    throw new Error('LLM API 回傳內容為空');
+  }
+  return content;
+}
+
+async function callGeminiJson(opts: {
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<string> {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    opts.model
+  )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: opts.systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      },
+    }),
+    signal: AbortSignal.timeout(45000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini API 錯誤 (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!content) {
+    throw new Error('Gemini API 回傳內容為空');
+  }
+  return content;
+}
+
+async function callAnthropicJson(opts: {
+  apiKey: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+}): Promise<string> {
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': opts.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: opts.model,
+      max_tokens: 4096,
+      temperature: 0.2,
+      system: opts.systemPrompt,
+      messages: [{ role: 'user', content: opts.userPrompt }],
+    }),
+    signal: AbortSignal.timeout(45000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Anthropic API 錯誤 (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await res.json()) as {
+    content?: Array<{ type?: string; text?: string }>;
+  };
+  const content = data?.content?.find((c) => c.type === 'text')?.text;
+  if (!content) {
+    throw new Error('Anthropic API 回傳內容為空');
+  }
+  return content;
+}
+
+// ---------------------------------------------------------------------------
+// Parsing & Post-Processing Utilities
+// ---------------------------------------------------------------------------
+
+function chunkBlocks(
+  blocks: TranslateBlockInput[],
+  maxItems: number,
+  maxChars: number
+): TranslateBlockInput[][] {
+  const chunks: TranslateBlockInput[][] = [];
+  let current: TranslateBlockInput[] = [];
+  let currentChars = 0;
+
+  for (const b of blocks) {
+    if (current.length > 0 && (current.length >= maxItems || currentChars + b.text.length > maxChars)) {
+      chunks.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(b);
+    currentChars += b.text.length;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+export function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+export function parseBatchJsonTranslations(
+  raw: string,
+  expectedBlocks: TranslateBlockInput[]
+): TranslateResponseItem[] {
+  const parsed = extractJsonObject(raw);
+  const list = Array.isArray(parsed?.translations) ? parsed.translations : [];
+  const byId = new Map<string, string>();
+
+  for (const item of list) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).id === 'string' &&
+      typeof (item as Record<string, unknown>).text === 'string'
+    ) {
+      byId.set((item as Record<string, string>).id, (item as Record<string, string>).text.trim());
+    }
+  }
+
+  return expectedBlocks.map((block, index) => {
+    const matched = byId.get(block.id);
+    if (matched) {
+      return { id: block.id, translatedText: matched };
+    }
+    // Positional fallback if model altered ID casing slightly
+    const positional = list[index] as Record<string, unknown> | undefined;
+    if (positional && typeof positional.text === 'string') {
+      return { id: block.id, translatedText: positional.text.trim() };
+    }
+    return { id: block.id, translatedText: block.text };
+  });
+}
+
+function postProcessAcademicText(text: string, targetLang: TargetLanguage): string {
+  let clean = text.replace(/\s+/g, ' ').trim();
+  if (targetLang === 'zh-TW' || targetLang === 'zh-CN') {
+    // Tidy stray spaces around CJK punctuation introduced by MT
+    clean = clean
+      .replace(/\s+([，。、；：！？）】」』])/g, '$1')
+      .replace(/([（【「『])\s+/g, '$1');
+  }
+  return clean;
+}
