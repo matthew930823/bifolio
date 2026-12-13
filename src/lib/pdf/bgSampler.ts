@@ -1,19 +1,21 @@
-import type { NormalizedBox, ThemeId } from '@/types';
+import type { NormalizedBox } from '@/types';
 
 /**
  * Samples border pixels around a block bounding box from a rendered PDF canvas
  * to seamlessly match the local paper or shaded callout background color.
  *
- * Returns a theme-adjusted CSS rgb(...) string for the translated overlay box.
+ * Returns the raw light-space rgb(...) color. Because the parent page surface applies
+ * the theme's `.bifolio-pdf-surface` CSS filter uniformly to both the canvas and the
+ * overlay layer, the sampled background blends pixel-for-pixel across Paper Light,
+ * Warm Sepia, and Dark Ink themes with zero rectangular seam.
  */
 export function sampleBlockBackground(
   canvas: HTMLCanvasElement,
-  bbox: NormalizedBox,
-  theme: ThemeId
+  bbox: NormalizedBox
 ): string {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx || canvas.width === 0 || canvas.height === 0) {
-    return fallbackBgForTheme(theme);
+    return '#ffffff';
   }
 
   const w = canvas.width;
@@ -43,58 +45,26 @@ export function sampleBlockBackground(
   try {
     for (const [sx, sy] of samplePoints) {
       const pixel = ctx.getImageData(sx, sy, 1, 1).data;
-      // Ignore very dark ink pixels in case a border sample landed on text/rule
+      // Ignore dark ink pixels in case a border sample landed on text/rule
       const luma = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2];
-      if (luma > 165) {
+      if (pixel[3] > 200 && luma > 165) {
         rs.push(pixel[0]);
         gs.push(pixel[1]);
         bs.push(pixel[2]);
       }
     }
   } catch {
-    return fallbackBgForTheme(theme);
+    return '#ffffff';
   }
 
   if (rs.length === 0) {
-    return fallbackBgForTheme(theme);
+    return '#ffffff';
   }
 
-  const r = median(rs);
-  const g = median(gs);
-  const b = median(bs);
-
-  return adaptColorForTheme(r, g, b, theme);
+  return `rgb(${median(rs)}, ${median(gs)}, ${median(bs)})`;
 }
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.floor(sorted.length / 2)];
-}
-
-function adaptColorForTheme(r: number, g: number, b: number, theme: ThemeId): string {
-  if (theme === 'paper-light') {
-    return `rgb(${r}, ${g}, ${b})`;
-  }
-  if (theme === 'warm-sepia') {
-    // Match CSS filter: sepia(0.18) brightness(0.97)
-    const sr = Math.min(255, Math.round((r * 0.965 + 4) * 0.97));
-    const sg = Math.min(255, Math.round((g * 0.945 + 2) * 0.97));
-    const sb = Math.min(255, Math.round(b * 0.895 * 0.97));
-    return `rgb(${sr}, ${sg}, ${sb})`;
-  }
-  // dark-ink: match CSS filter invert(0.89) hue-rotate(180deg)
-  const invR = Math.round(255 - r * 0.89);
-  const invG = Math.round(255 - g * 0.89);
-  const invB = Math.round(255 - b * 0.89);
-  return `rgb(${clampByte(invR)}, ${clampByte(invG)}, ${clampByte(invB)})`;
-}
-
-function clampByte(n: number): number {
-  return Math.max(20, Math.min(248, n));
-}
-
-function fallbackBgForTheme(theme: ThemeId): string {
-  if (theme === 'warm-sepia') return '#f5efe2';
-  if (theme === 'dark-ink') return '#1c1d20';
-  return '#ffffff';
 }

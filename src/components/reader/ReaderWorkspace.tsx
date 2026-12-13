@@ -115,7 +115,17 @@ export function ReaderWorkspace({
   const inFlightPagesRef = useRef<Set<number>>(new Set());
   const analyzedPagesRef = useRef<Map<number, PageLayout>>(new Map());
   const refSectionEndMapRef = useRef<Map<number, boolean>>(new Map());
+  const translationsRef = useRef<Map<string, BlockTranslationState>>(translations);
+  const currentPageRef = useRef<number>(currentPage);
   const draggingSplitRef = useRef(false);
+
+  useEffect(() => {
+    translationsRef.current = translations;
+  }, [translations]);
+
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -195,6 +205,7 @@ export function ReaderWorkspace({
     inFlightPagesRef.current.clear();
     analyzedPagesRef.current.clear();
     refSectionEndMapRef.current.clear();
+    translationsRef.current = new Map();
     setLayouts(new Map());
     setTranslations(new Map());
   }, [translationConfigKey]);
@@ -247,11 +258,9 @@ export function ReaderWorkspace({
 
       // Skip if every block is already done in memory and not forceRefresh
       if (!forceRefresh) {
-        let allDone = true;
-        setTranslations((prev) => {
-          allDone = translatable.every((b) => prev.get(b.id)?.status === 'done');
-          return prev;
-        });
+        const allDone = translatable.every(
+          (b) => translationsRef.current.get(b.id)?.status === 'done'
+        );
         if (allDone) return;
       }
 
@@ -385,7 +394,35 @@ export function ReaderWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, currentPage, ensurePageLayout, translatePage, settings.autoTranslateVisible]);
+  }, [
+    pdfDoc,
+    currentPage,
+    translationConfigKey,
+    ensurePageLayout,
+    translatePage,
+    settings.autoTranslateVisible,
+  ]);
+
+  // Keep right pane aligned to currentPage immediately when switching between 原排版 and 純淨精排
+  useEffect(() => {
+    const rightEl = rightScrollRef.current;
+    if (!rightEl) return;
+    const targetPage = currentPageRef.current;
+    const raf = requestAnimationFrame(() => {
+      const targetEl = rightEl.querySelector<HTMLElement>(
+        `[data-page-number="${targetPage}"]`
+      );
+      if (targetEl) {
+        scrollLeaderRef.current = 'left';
+        rightEl.scrollTop = Math.max(0, targetEl.offsetTop - 16);
+        if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = setTimeout(() => {
+          scrollLeaderRef.current = null;
+        }, 160);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [settings.viewMode]);
 
   // Persist reading page progress gently
   useEffect(() => {

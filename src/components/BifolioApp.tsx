@@ -32,6 +32,14 @@ import { ReaderWorkspace } from '@/components/reader/ReaderWorkspace';
 import { SettingsModal } from '@/components/panels/SettingsModal';
 
 const THEME_CYCLE: ThemeId[] = ['paper-light', 'warm-sepia', 'dark-ink'];
+const GLOSSARY_SEEDED_KEY = 'bifolio:glossary-seeded:v1';
+
+const DEFAULT_FIRST_RUN_GLOSSARY: Array<Omit<GlossaryEntry, 'id' | 'createdAt'>> = [
+  { source: 'LLM', target: 'LLM', mode: 'keep', caseSensitive: true, note: 'Large Language Model' },
+  { source: 'LLMs', target: 'LLMs', mode: 'keep', caseSensitive: true, note: 'Large Language Models' },
+  { source: 'RAG', target: 'RAG', mode: 'keep', caseSensitive: true, note: 'Retrieval-Augmented Generation' },
+  { source: 'Transformer', target: 'Transformer', mode: 'keep', caseSensitive: false },
+];
 
 export function BifolioApp() {
   const [settings, setSettings] = useState<ReaderSettings>(DEFAULT_READER_SETTINGS);
@@ -53,9 +61,21 @@ export function BifolioApp() {
     document.documentElement.setAttribute('data-theme', initial.theme);
 
     Promise.all([listPapers(), listGlossary()])
-      .then(([savedPapers, savedGlossary]) => {
+      .then(async ([savedPapers, savedGlossary]) => {
         setPapers(savedPapers);
-        setGlossary(savedGlossary);
+        if (savedGlossary.length === 0 && !window.localStorage.getItem(GLOSSARY_SEEDED_KEY)) {
+          window.localStorage.setItem(GLOSSARY_SEEDED_KEY, '1');
+          const now = Date.now();
+          const seeded: GlossaryEntry[] = DEFAULT_FIRST_RUN_GLOSSARY.map((item, idx) => ({
+            ...item,
+            id: `gl-seed-${idx}-${now}`,
+            createdAt: now - idx,
+          }));
+          await Promise.all(seeded.map((entry) => saveGlossaryEntry(entry)));
+          setGlossary(seeded);
+        } else {
+          setGlossary(savedGlossary);
+        }
       })
       .catch((err) => console.error('Failed to hydrate local DB:', err));
   }, []);

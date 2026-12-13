@@ -219,6 +219,43 @@ Given an excerpt selected by a reader from a research paper (and optional surrou
 // Built-in Free Engine (Google Translate GTX + MyMemory Resilient Fallback)
 // ---------------------------------------------------------------------------
 
+const STANDARD_ACADEMIC_HEADINGS: Record<string, { 'zh-TW': string; 'zh-CN': string }> = {
+  abstract: { 'zh-TW': '摘要', 'zh-CN': '摘要' },
+  introduction: { 'zh-TW': '緒論', 'zh-CN': '引言' },
+  'related work': { 'zh-TW': '相關研究', 'zh-CN': '相关工作' },
+  background: { 'zh-TW': '研究背景', 'zh-CN': '研究背景' },
+  methodology: { 'zh-TW': '研究方法', 'zh-CN': '研究方法' },
+  method: { 'zh-TW': '方法', 'zh-CN': '方法' },
+  experiments: { 'zh-TW': '實驗', 'zh-CN': '实验' },
+  'experimental setup': { 'zh-TW': '實驗設定', 'zh-CN': '实验设置' },
+  evaluation: { 'zh-TW': '評估', 'zh-CN': '评估' },
+  results: { 'zh-TW': '實驗結果', 'zh-CN': '实验结果' },
+  discussion: { 'zh-TW': '討論', 'zh-CN': '讨论' },
+  limitations: { 'zh-TW': '研究限制', 'zh-CN': '局限性' },
+  conclusion: { 'zh-TW': '結論', 'zh-CN': '结论' },
+  conclusions: { 'zh-TW': '結論', 'zh-CN': '结论' },
+  acknowledgments: { 'zh-TW': '致謝', 'zh-CN': '致谢' },
+  acknowledgements: { 'zh-TW': '致謝', 'zh-CN': '致谢' },
+  references: { 'zh-TW': '參考文獻', 'zh-CN': '参考文献' },
+  appendix: { 'zh-TW': '附錄', 'zh-CN': '附录' },
+};
+
+function matchStandardAcademicHeading(
+  text: string,
+  targetLang: TargetLanguage
+): string | null {
+  if (targetLang !== 'zh-TW' && targetLang !== 'zh-CN') return null;
+  const trimmed = text.trim();
+  // Match optional section prefix like "1. Introduction" or "2. Related Work" or bare "Abstract"
+  const m = trimmed.match(/^((?:\d+(?:\.\d+)*\.?|[A-Z]\.)\s+)?([a-zA-Z][a-zA-Z\s]{2,28})$/);
+  if (!m) return null;
+  const prefix = m[1] ?? '';
+  const key = m[2].trim().toLowerCase();
+  const mapped = STANDARD_ACADEMIC_HEADINGS[key];
+  if (!mapped) return null;
+  return `${prefix}${mapped[targetLang]}`;
+}
+
 async function translateWithFreeEngine(
   blocks: TranslateBlockInput[],
   targetLang: TargetLanguage,
@@ -235,6 +272,15 @@ async function translateWithFreeEngine(
     while (cursor < blocks.length) {
       const idx = cursor++;
       const block = blocks[idx];
+
+      // Normalize canonical academic section titles (e.g. "Abstract" -> "摘要" instead of "抽象的")
+      const canonicalHeading =
+        block.kind === 'heading' ? matchStandardAcademicHeading(block.text, targetLang) : null;
+      if (canonicalHeading) {
+        results[idx] = { id: block.id, translatedText: canonicalHeading };
+        continue;
+      }
+
       const { protectedText, replacements } = protectGlossaryTerms(block.text, glossary);
 
       let translated = '';

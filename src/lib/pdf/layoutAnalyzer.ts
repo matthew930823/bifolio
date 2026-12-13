@@ -950,7 +950,18 @@ function finalizeDraftBlock(
     }
   }
 
-  joined = joined.replace(/\s+/g, ' ').trim();
+  joined = joined
+    // Normalize common LaTeX Type-1 accent artifacts (e.g. "Jim´ enez" -> "Jiménez")
+    .replace(/´\s*([aeiouAEIOU])/g, (_, ch: string) => {
+      const map: Record<string, string> = {
+        a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú',
+        A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú',
+      };
+      return map[ch] ?? ch;
+    })
+    .replace(/\s*´\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   const avgFont = fontSum / Math.max(1, weightSum);
   const pitches: number[] = [];

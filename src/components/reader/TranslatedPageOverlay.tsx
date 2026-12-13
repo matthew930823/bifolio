@@ -109,14 +109,14 @@ export function TranslatedPageOverlay({
     };
   }, [doc, pageNumber, width, shouldRender]);
 
-  // Sample exact background colors around each translatable block once canvas & layout are ready
+  // Sample exact light-space background colors around each translatable block
   useEffect(() => {
     if (!rendered || !layout || !canvasRef.current) return;
     const canvas = canvasRef.current;
     const nextMap = new Map<string, string>();
     for (const block of layout.blocks) {
       if (!block.translatable) continue;
-      nextMap.set(block.id, sampleBlockBackground(canvas, block.bbox, theme));
+      nextMap.set(block.id, sampleBlockBackground(canvas, block.bbox));
     }
     setBgMap(nextMap);
   }, [rendered, layout, theme]);
@@ -133,37 +133,40 @@ export function TranslatedPageOverlay({
         className="relative h-full w-full overflow-hidden rounded-[6px] bg-white"
         style={{ boxShadow: 'var(--page-shadow)' }}
       >
-        {/* Original PDF canvas retains 100% of figures, charts, formulas, tables, borders & margins */}
-        <canvas
-          ref={canvasRef}
-          className="bifolio-pdf-surface block h-full w-full"
-        />
+        {/* Unified theme-filtered surface: canvas + translated overlays transform identically (zero seam in Light / Sepia / Dark) */}
+        <div className="bifolio-pdf-surface relative h-full w-full bg-white">
+          {/* Original PDF canvas retains 100% of figures, charts, formulas, tables, borders & margins */}
+          <canvas
+            ref={canvasRef}
+            className="block h-full w-full"
+          />
+
+          {/* Layout-Preserving Adaptive Translated Block Overlays */}
+          {rendered && translatableBlocks.length > 0 && (
+            <div className="absolute inset-0 z-[2]">
+              {translatableBlocks.map((block) => (
+                <AdaptiveTranslatedBlock
+                  key={block.id}
+                  block={block}
+                  pageHeight={height}
+                  bgColor={bgMap.get(block.id) ?? '#ffffff'}
+                  state={translations.get(block.id)}
+                  isActive={activeBlockId === block.id}
+                  isHovered={hoveredBlockId === block.id}
+                  onSelect={() => onSelectBlock(block)}
+                  onHover={(hovered) => onHoverBlock(hovered ? block.id : null)}
+                  onRetranslate={() => onRetranslateBlock(block)}
+                  onAddNote={(txt) => onAddNoteFromBlock(block, txt)}
+                  onExpand={(txt) => setExpandedBlock({ block, text: txt })}
+                />
+              ))}
+            </div>
+          )}
+        </div>
 
         {!rendered && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
+          <div className="absolute inset-0 z-[4] flex items-center justify-center bg-[var(--bg-surface)] text-xs text-[var(--text-muted)]">
             載入譯文第 {pageNumber} 頁...
-          </div>
-        )}
-
-        {/* Layout-Preserving Adaptive Translated Block Overlays */}
-        {rendered && translatableBlocks.length > 0 && (
-          <div className="absolute inset-0 z-[2]">
-            {translatableBlocks.map((block) => (
-              <AdaptiveTranslatedBlock
-                key={block.id}
-                block={block}
-                pageHeight={height}
-                bgColor={bgMap.get(block.id) ?? 'var(--overlay-bg-fallback)'}
-                state={translations.get(block.id)}
-                isActive={activeBlockId === block.id}
-                isHovered={hoveredBlockId === block.id}
-                onSelect={() => onSelectBlock(block)}
-                onHover={(hovered) => onHoverBlock(hovered ? block.id : null)}
-                onRetranslate={() => onRetranslateBlock(block)}
-                onAddNote={(txt) => onAddNoteFromBlock(block, txt)}
-                onExpand={(txt) => setExpandedBlock({ block, text: txt })}
-              />
-            ))}
           </div>
         )}
 
@@ -436,7 +439,7 @@ function AdaptiveTranslatedBlock({
           ref={contentRef}
           className="h-full w-full overflow-hidden break-words px-[2px] py-[0.5px]"
           style={{
-            color: 'var(--overlay-text)',
+            color: '#171715',
             fontSize: `${fittedStyle.fontSize.toFixed(2)}px`,
             lineHeight: fittedStyle.lineHeight,
             fontWeight: isTitle ? 700 : isHeading || block.isBold ? 600 : 400,
