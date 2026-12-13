@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+
+# Generated PDF worker (recreated by postinstall)
+public/pdf.worker.min.mjs
+
+# Environment
+.env
+.env*.local
+
+# Testing & coverage
+coverage/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
