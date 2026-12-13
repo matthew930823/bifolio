@@ -64,20 +64,30 @@
 
 ---
 
-## 🚀 快速開始 (Quick Start)
+## 🚀 一鍵啟動與快速開始 (One-Click Launch & Quick Start)
 
-只需要 **Node.js 20+** 與 **pnpm**，兩條指令即可啟動：
+只需要安裝 **[Node.js 20+](https://nodejs.org/)**，下載專案後即可**雙擊一鍵啟動**（首次會自動安裝依賴與最佳化建置，之後每次開啟約 1 秒直達閱讀介面）：
+
+| 作業系統 | 一鍵啟動方式 |
+|---|---|
+| **Windows** | 直接雙擊專案內的 **`Start-Bifolio.bat`**（自動啟動伺服器並開啟瀏覽器） |
+| **macOS** | 直接雙擊 **`Start-Bifolio.command`**（首次若需授權可於終端機執行 `chmod +x Start-Bifolio.command`） |
+| **Linux** | 執行 **`./start-bifolio.sh`**（或 `node scripts/launch.mjs`） |
+
+> **小技巧**：如果系統已經開著，再點一次會直接開啟瀏覽器視窗而不重複啟動；若 Port 3000 已被佔用會自動切換至下一個可用埠號。修改程式碼後如需強制重新建置，執行 `Start-Bifolio.bat --rebuild` 即可。
+
+### 開發者命令列啟動
 
 ```bash
 git clone https://github.com/matthew930823/bifolio.git
 cd bifolio
 pnpm install
-pnpm dev
+pnpm launch   # 一鍵建置、啟動並自動開啟瀏覽器（開發模式可用 pnpm dev）
 ```
 
-啟動後開啟瀏覽器前往 **[http://localhost:3000](http://localhost:3000)**，拖入任何一篇 PDF 論文或貼上 arXiv 編號（例如 `2502.14802`）即可立即開始雙語精讀！
+開啟瀏覽器前往 **[http://localhost:3000](http://localhost:3000)**，拖入任何一篇 PDF 論文或貼上 arXiv 編號（例如 `2502.14802`）即可立即開始雙語精讀！
 
-> 亦可使用 `npm install && npm run dev`，安裝時會透過 `postinstall` 自動將 `pdf.worker.min.mjs` 複製至 `public/`，完全離線可用。
+> 亦可使用 `npm install && npm run launch`，安裝時會透過 `postinstall` 自動將 `pdf.worker.min.mjs` 複製至 `public/`，完全離線可用。
 
 ### 選配：環境變數（可選）
 所有 AI 模型的 API Key 均可直接在右上角「翻譯設定」介面中填入並儲存於瀏覽器本機；若你自行部署至團隊內部伺服器，也可以參考 [`.env.example`](./.env.example) 設定伺服器端預設金鑰。
