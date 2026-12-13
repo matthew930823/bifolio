@@ -1,1 +1,2 @@
-export default {};
+const emptyCanvasStub = {};
+export default emptyCanvasStub;
