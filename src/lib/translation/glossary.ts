@@ -61,7 +61,7 @@ export function protectGlossaryTerms(
     const cleanUrl = trailingPunct ? rawMatch.slice(0, -trailingPunct.length) : rawMatch;
     if (!cleanUrl) return rawMatch;
 
-    const token = `BFURL${replacements.length}X`;
+    const token = `U990${replacements.length}U`;
     replacements.push({ token, replacement: cleanUrl });
     return `${token}${trailingPunct}`;
   });
@@ -84,7 +84,7 @@ export function protectGlossaryTerms(
 
     if (!regex.test(working)) continue;
 
-    const token = `BFTRM${replacements.length}X`;
+    const token = `X990${replacements.length}X`;
     const replacement = entry.mode === 'keep' ? entry.source.trim() : (entry.target.trim() || entry.source.trim());
     replacements.push({ token, replacement });
     working = working.replace(regex, token);

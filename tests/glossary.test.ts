@@ -46,7 +46,7 @@ describe('Glossary protection & hashing', () => {
     // Simulate machine translation mutating spacing around placeholders
     const simulatedMt = protectedText
       .replace('Our', '我們的')
-      .replace('BFTRM0X', 'bftrm 0 x')
+      .replace('X9900X', 'x 9900 x')
       .replace('system builds a', '系統建構了一個');
 
     const restored = restoreGlossaryTerms(simulatedMt, replacements);
@@ -76,7 +76,7 @@ describe('Glossary protection & hashing', () => {
     const text = 'Code and data are available at https://github.com/OSU-NLP-Group/HippoRAG.';
     const { protectedText, replacements } = protectGlossaryTerms(text, []);
     expect(protectedText).not.toContain('github.com');
-    expect(protectedText).toMatch(/BFURL0X\.$/);
+    expect(protectedText).toMatch(/U9900U\.$/);
 
     const simulated = protectedText.replace('Code and data are available at', '程式碼與資料可於以下網址取得：');
     const restored = restoreGlossaryTerms(simulated, replacements);

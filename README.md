@@ -1,132 +1,152 @@
-<div align="center">
-
 # Bifolio
 
-**原排版雙語學術論文閱讀器 · Layout-Preserving Bilingual Academic Paper Reader**
+左右對照的雙語學術論文閱讀器。左邊顯示原本的 PDF，右邊直接把可翻譯段落原地換成譯文，盡量維持原本的雙欄排版、圖表、表格與數學公式，避免讀論文時一直切換視窗或排版跑掉。
 
-左右並排對照閱讀，左側呈現高解析原版 PDF，右側原位精排譯文——完整保留雙欄版面、圖表、數據表格與數學公式。<br/>
-免設定開箱即譯，同時支援 BYOK AI 學術精譯（Gemini / OpenAI / DeepSeek / Claude / 本地 Ollama）。
+預設免填 API Key 就能直接翻譯；如果有自己的 OpenAI、Gemini、DeepSeek、Claude 或本機 Ollama，也可以在設定裡切過去。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6)](https://www.typescriptlang.org/)
 [![Vitest](https://img.shields.io/badge/Tested_with-Vitest-6E9F18)](./tests)
 
-</div>
-
 ---
 
-## ✨ 實機介面預覽 (Screenshots)
+## 畫面預覽
 
-### 原排版雙語對照（保留雙欄、標題、作者欄、腳註與垂直 arXiv 浮水印）
-![Original Layout Side-by-Side Page 1](./docs/screenshots/reader-layout-page1.png)
+### 原排版對照（雙欄正文、標題、作者欄、腳註與側邊 arXiv 編號保留）
+![第 1 頁原排版對照](./docs/screenshots/reader-layout-page1.png)
 
-### 圖表與雙欄保護（Figure 1 原圖零破壞，圖說與下方雙欄正文精準對齊）
-![Figure and Two-Column Layout Preservation](./docs/screenshots/reader-layout-figure.png)
+### 圖表與數據保護（原圖不動，僅覆蓋圖說與下方雙欄文字）
+![第 2 頁圖表與雙欄對照](./docs/screenshots/reader-layout-figure.png)
 
-### 深夜專注模式（無縫反相濾鏡，譯文與深墨紙面零色差融合）
-![Dark Ink Seamless Reading Mode](./docs/screenshots/reader-dark.png)
+### 深色閱讀模式（紙面與譯文共用同一層反相濾鏡）
+![深色主題閱讀畫面](./docs/screenshots/reader-dark.png)
 
-### 純淨精排模式與極簡書架首頁
 <details>
-<summary>點擊展開查看「純淨精排模式」與「首頁書架」截圖</summary>
+<summary>展開查看「純淨精排模式」與「首頁書架」</summary>
 
-![Reflow Clean Reading Mode](./docs/screenshots/reader-reflow.png)
-![Library Home](./docs/screenshots/library.png)
+![純淨精排模式](./docs/screenshots/reader-reflow.png)
+![首頁與匯入介面](./docs/screenshots/library.png)
 
 </details>
 
 ---
 
-## 🎯 核心功能 (Features)
+## 主要功能
 
-- **📐 原排版保真渲染引擎（Layout-Preserving Overlay）**
-  - 自動偵測單欄、雙欄與跨欄混排（如全寬標題／圖說＋下方雙欄正文），還原正確學術閱讀順序並自動修復英文斷行連字（de-hyphenation）。
-  - 智慧保護 **圖表 (Figures)、數據表格 (Tables)、獨立數學公式 (Equations)、頁首頁尾與旋轉浮水印**，僅原位覆蓋可翻譯正文，絕不破壞視覺資訊。
-  - **防跑版自適應排版演算法**：計算段落下方安全餘裕（`maxBottomY`），動態微調行高與字級，杜絕文字重疊或遮擋下一段；超長段落自動提供懸浮展開檢視。
-  - 一鍵切換 **「原排版」** 與 **「純淨精排（Reflow）」** 雙閱讀視圖。
-- **🌐 雙軌翻譯引擎（零門檻上手 + AI 學術精譯）**
-  - **開箱免設定免費引擎**：下載啟動即可翻譯，內建自動備援機制與常見學術章節校正（如 `Abstract → 摘要`）。
-  - **BYOK AI 學術精譯**：支援 **Google Gemini、OpenAI、DeepSeek、Anthropic Claude、本地 Ollama** 與任何 OpenAI 相容端點，採用結構化批次翻譯減少延遲與 Token 消耗。
-  - **頁級懶載入與 IndexedDB 本地快取**：自動翻譯當前頁面並背景預載下一頁，重開論文秒載入不重複計費；支援單段重譯與整頁重譯。
-- **📚 學術術語庫（Glossary Protection）**
-  - 鎖定專有名詞保留原文（如 `LLM`、`RAG`、`KV Cache`）或固定指定譯名，免費引擎透過佔位符預保護、AI 引擎透過系統提示詞雙重生效。
-  - 內建「一鍵載入 AI / CS 常用術語範本」。
-- **🔗 雙向同步定位與互動式精讀**
-  - 支援左右同步捲動（可一鍵鎖定／解除）、可拖曳調整左右分割比例。
-  - 點擊任一側段落即於對側高亮並自動捲動對齊。
-  - **劃詞懸浮工具列**：在原文 PDF 反白文字立即彈出「即時查譯 / 學術概念白話解析」、「四色螢光標記」、「寫筆記」、「加入術語庫」。
-  - **一鍵匯出 Markdown**：將閱讀標記與筆記，或整篇雙語對照稿直接匯出為 `.md`，無縫匯入 **Obsidian / Notion**。
-- **📥 arXiv 直開 + 本機論文書架 + 三種質感主題**
-  - 支援本機 PDF 拖曳匯入，或直接貼上 arXiv 連結／編號（內建 SSRF 防護驗證）一鍵開啟。
-  - 提供 **雪白紙感（Paper Light）**、**護眼暖紙（Warm Sepia）**、**深夜專注（Dark Ink）** 三種編輯級閱讀主題。
-  - **Local-First 隱私優先**：PDF 檔案、翻譯快取、筆記與 API Key 皆儲存於瀏覽器本機，無需設定任何資料庫。
+### 閱讀與原排版處理
+- **原排版覆蓋模式（預設）**：右側以原 PDF 畫布為底，只把偵測到的標題、摘要、正文、圖表說明替換成譯文；流程圖、長條圖、數據表格、獨立公式、頁首頁尾與旋轉浮水印都會原樣保留。
+- **雙欄解析與斷行修正**：自動判斷單欄、雙欄或混排頁（例如跨欄大圖接下方雙欄），還原正確閱讀順序，並修復英文斷行連字與跨行網址（如換行斷開的 GitHub 連結）。
+- **防重疊自適應字級**：依段落與下一段的垂直間距自動微調行高與字級，避免譯文溢出蓋到下一段；真的塞不下時可點開段落全文視窗對照原文。
+- **純淨精排模式**：如果不習慣看窄窄的雙欄，可在上方工具列一鍵切到單欄流式排版，並自動對齊目前頁碼。
+- **三種主題**：雪白紙感（Light）、護眼暖紙（Sepia）、深夜專注（Dark）。
+
+### 翻譯與術語管理
+- **免設定免費翻譯（三層自動備援）**：
+  1. Google Translate 公開端點（整頁合併批次送譯，降低請求次數）。
+  2. Wikimedia Foundation 的開源神經翻譯服務 MinT（`cxserver.wikimedia.org` / `translate.wmcloud.org`），搭配 `opencc-js` 轉成台灣繁體中文用語，遇到 Google 限流時自動接手。
+  3. 按句切塊的 MyMemory 備援，不截斷長段落。
+- **自訂 AI 模型（BYOK）**：支援 Google Gemini、OpenAI、DeepSeek、Anthropic Claude、本機 Ollama 及任何 OpenAI 相容端點。API Key 只存在你的瀏覽器本機。
+- **術語庫（Glossary）與網址保護**：可設定特定術語保留原文（預設保護 `LLM`、`LLMs`、`RAG`、`Transformer`）或固定譯名；網址與 Email 會先換成佔位碼保護，翻完再原封不動放回。
+- **本地快取與單段重譯**：翻譯結果存在瀏覽器 IndexedDB，重開同一篇不用重翻；滑鼠移到任一段落可單獨重譯，也能重譯整頁。
+
+### 同步、劃線與匯出
+- **雙向同步**：支援左右同步捲動（可隨時解除）、拖曳調整左右比例，點擊任一側段落會在另一側高亮定位。
+- **雙側反白劃重點與筆記**：左側原文與右側譯文都可以直接反白文字，彈出工具列做即時查譯／概念解析、四色螢光標記、寫筆記或加入術語庫。螢光層採單一複合透明層，重複畫線也不會蓋住黑字。
+- **匯出 Markdown**：可匯出「閱讀標記與筆記」或「雙語對照全文」`.md` 檔，方便直接整理進 Obsidian 或 Notion。
+- **本機匯入與 arXiv 直開**：拖曳本機 PDF 或直接貼上 arXiv 網址／編號（例如 `2502.14802`）即可開啟，並自動記錄書架與閱讀頁碼。
 
 ---
 
-## 🚀 一鍵啟動與快速開始 (One-Click Launch & Quick Start)
+## 一鍵開啟與安裝
 
-只需要安裝 **[Node.js 20+](https://nodejs.org/)**，下載專案後即可**雙擊一鍵啟動**（首次會自動安裝依賴與最佳化建置，之後每次開啟約 1 秒直達閱讀介面）：
+需要先安裝 **[Node.js 20+](https://nodejs.org/)**。下載專案後直接雙擊對應系統的啟動檔即可；第一次開啟會自動安裝相依套件並建置，之後每次開啟大約 1～2 秒就會自動跳出瀏覽器。
 
-| 作業系統 | 一鍵啟動方式 |
+| 系統 | 啟動方式 |
 |---|---|
-| **Windows** | 直接雙擊專案內的 **`Start-Bifolio.bat`**（自動啟動伺服器並開啟瀏覽器） |
-| **macOS** | 直接雙擊 **`Start-Bifolio.command`**（首次若需授權可於終端機執行 `chmod +x Start-Bifolio.command`） |
-| **Linux** | 執行 **`./start-bifolio.sh`**（或 `node scripts/launch.mjs`） |
+| Windows | 雙擊 **`Start-Bifolio.bat`**（或執行 `scripts/create-shortcut.ps1` 建立捷徑） |
+| macOS | 雙擊 **`Start-Bifolio.command`** |
+| Linux | 執行 **`./start-bifolio.sh`** |
 
-> **小技巧**：如果系統已經開著，再點一次會直接開啟瀏覽器視窗而不重複啟動；若 Port 3000 已被佔用會自動切換至下一個可用埠號。修改程式碼後如需強制重新建置，執行 `Start-Bifolio.bat --rebuild` 即可。
+如果系統已經開著，再點一次會直接開新分頁；如果 Port 3000 已被佔用會自動找下一個可用埠號。修改程式碼後要重新建置，執行 `Start-Bifolio.bat --rebuild` 即可。
 
-### 開發者命令列啟動
+### 命令列啟動
 
 ```bash
 git clone https://github.com/matthew930823/bifolio.git
 cd bifolio
 pnpm install
-pnpm launch   # 一鍵建置、啟動並自動開啟瀏覽器（開發模式可用 pnpm dev）
+pnpm launch     # 建置並啟動，完成後自動開瀏覽器（開發模式可用 pnpm dev）
 ```
 
-開啟瀏覽器前往 **[http://localhost:3000](http://localhost:3000)**，拖入任何一篇 PDF 論文或貼上 arXiv 編號（例如 `2502.14802`）即可立即開始雙語精讀！
-
-> 亦可使用 `npm install && npm run launch`，安裝時會透過 `postinstall` 自動將 `pdf.worker.min.mjs` 複製至 `public/`，完全離線可用。
-
-### 選配：環境變數（可選）
-所有 AI 模型的 API Key 均可直接在右上角「翻譯設定」介面中填入並儲存於瀏覽器本機；若你自行部署至團隊內部伺服器，也可以參考 [`.env.example`](./.env.example) 設定伺服器端預設金鑰。
+> 沒有裝 `pnpm` 也可以直接用 `npm install && npm run launch`。安裝時會透過 `postinstall` 把 `pdf.worker.min.mjs` 複製到 `public/`，不需要連外部 CDN。
 
 ---
 
-## 🏗️ 系統架構與工程文件 (Architecture & Docs)
+## 系統架構
 
-本專案依照完整軟體工程流程（SDLC）建構，詳細規格與演算法設計請參閱：
-- **[需求規格書 (`docs/SRS.md`)](./docs/SRS.md)**
-- **[系統架構與設計文件 (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)**
-- **[貢獻指南 (`CONTRIBUTING.md`)](./CONTRIBUTING.md)**
+整體採**本機優先（Local-First）**設計：PDF 檔案、解析結果、翻譯快取、螢光標記、筆記、術語表和 API Key 全部留在瀏覽器本機；Next.js 的 API Route 只負責無狀態轉發外部翻譯服務與下載 arXiv PDF（解決瀏覽器 CORS 限制）。
 
 ```mermaid
-flowchart LR
-  PDF["Original PDF<br/>pdfjs-dist"] --> Analyzer["Layout Analyzer<br/>2-Col · Math/Table Guard"]
-  Analyzer --> Scheduler["Lazy Page Scheduler<br/>Visible + Prefetch"]
-  Scheduler --> Cache[("IndexedDB Cache<br/>Papers · Translations · Notes")]
-  Scheduler --> API["Next.js API Proxy<br/>/api/translate · /api/explain · /api/arxiv"]
-  API --> Free["Zero-Config Free Engine"]
-  API --> LLM["BYOK LLMs<br/>Gemini · OpenAI · DeepSeek · Claude · Ollama"]
-  Cache --> Overlay["Adaptive Layout Overlay<br/>Auto-Fit Typography · 3 Themes"]
+flowchart TB
+  subgraph Client["瀏覽器端（本機優先）"]
+    UI["閱讀介面<br/>書架 · 雙欄閱讀器 · 劃詞工具列 · 筆記與術語抽屜"]
+    PDF["PDF 解析與版面分析<br/>pdfjs-dist · 雙欄分區 · 圖表/公式/網址保護"]
+    Render["譯文渲染層<br/>原排版自適應字級覆蓋 · 純淨精排切換 · 複合螢光層"]
+    Scheduler["分頁翻譯排程器<br/>目前頁優先 · 下一頁預載 · 術語佔位符保護"]
+    IDB[("IndexedDB 本地儲存<br/>論文檔 · 翻譯快取 · 標記筆記 · 術語庫")]
+
+    UI --> PDF
+    PDF --> Render
+    UI --> Scheduler
+    Scheduler --> IDB
+    Render --> IDB
+    UI --> IDB
+  end
+
+  subgraph Server["Next.js 本機後端代理（無狀態）"]
+    TranslateAPI["POST /api/translate<br/>多引擎翻譯路由"]
+    ExplainAPI["POST /api/explain<br/>選取文字查譯與概念解析"]
+    ArxivAPI["GET /api/arxiv<br/>arXiv 編號驗證與 PDF 下載代理"]
+  end
+
+  subgraph External["外部服務"]
+    FreePool["免費翻譯備援池<br/>Google GTX 批次 → Wikimedia MinT + OpenCC → MyMemory"]
+    LLM["自訂 AI 模型（選用）<br/>Gemini · OpenAI · DeepSeek · Claude · Ollama"]
+    Arxiv["arxiv.org"]
+  end
+
+  Scheduler --> TranslateAPI
+  UI --> ExplainAPI
+  UI --> ArxivAPI
+
+  TranslateAPI --> FreePool
+  TranslateAPI --> LLM
+  ExplainAPI --> FreePool
+  ExplainAPI --> LLM
+  ArxivAPI --> Arxiv
 ```
+
+### 專案目錄與開發文件
+
+- [`docs/SRS.md`](./docs/SRS.md)：需求規格書
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)：系統設計與模組說明
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md)：開發規範與貢獻方式
+- [`docs/ci.workflow.yml`](./docs/ci.workflow.yml)：GitHub Actions CI 範本（移至 `.github/workflows/ci.yml` 即可啟用）
 
 ---
 
-## 🛠️ 開發與測試指令 (Scripts)
+## 常用指令
 
 ```bash
-pnpm dev        # 啟動開發伺服器 (Turbopack)
-pnpm build      # 建立 Production Build
-pnpm start      # 啟動 Production 伺服器
-pnpm typecheck  # 執行 TypeScript 嚴格型別檢查
-pnpm lint       # 執行 ESLint 靜態分析
+pnpm launch     # 一鍵啟動正式版並開啟瀏覽器
+pnpm dev        # 啟動開發伺服器（Turbopack）
+pnpm build      # 建立正式版建置檔
+pnpm typecheck  # TypeScript 型別檢查
+pnpm lint       # ESLint 檢查
 pnpm test       # 執行 Vitest 單元測試
 ```
 
----
+## 授權
 
-## 📄 授權條款 (License)
-
-本專案採用 [MIT License](./LICENSE) 開源授權，歡迎自由使用、修改與分享！
+[MIT License](./LICENSE)

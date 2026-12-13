@@ -397,9 +397,9 @@ async function translateWithFreeEngine(
 
   if (remaining.length === 0) return results;
 
-  // Tier 2 (Primary Resilient Fallback): Wikimedia MinT Open NMT (+ OpenCC cn->twp for zh-TW)
+  // Tier 2 (Primary Resilient Fallback): Wikimedia MinT Open NMT (cxserver -> wmcloud + OpenCC cn->twp)
   // Tier 3 (Last-Resort Fallback): Sentence-chunked MyMemory
-  const concurrency = 3;
+  const concurrency = 2;
   let cursor = 0;
 
   async function worker() {
@@ -535,45 +535,103 @@ async function callGoogleGtxSingle(text: string, targetGoogleCode: string): Prom
 
 /**
  * Wikimedia Foundation's official open-source MinT Neural Machine Translation API.
- * Handles full long academic paragraphs reliably without aggressive IP 429 limits.
+ * Uses Wikipedia's redundant production cxserver cluster first, falling back to wmcloud,
+ * with automatic retry on transient 5xx responses and OpenCC cn->twp for Traditional Chinese.
  */
 async function callWikimediaMinT(text: string, targetLang: TargetLanguage): Promise<string> {
   const mintTarget = WIKIMEDIA_LANG_MAP[targetLang] ?? 'zh';
-  const chunks = splitIntoSentenceChunks(text, 1800);
+  const chunks = splitIntoSentenceChunks(text, 1600);
   const parts: string[] = [];
 
-  for (const chunk of chunks) {
-    const res = await fetch('https://translate.wmcloud.org/api/translate', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Bifolio-Paper-Reader/1.0 (https://github.com/matthew930823/bifolio)',
-      },
-      body: JSON.stringify({
-        source_language: 'en',
-        target_language: mintTarget,
-        content: chunk,
-        format: 'text',
-      }),
-      signal: AbortSignal.timeout(20000),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Wikimedia MinT HTTP ${res.status}`);
+  for (let i = 0; i < chunks.length; i++) {
+    if (i > 0) {
+      await new Promise((r) => setTimeout(r, 120));
     }
-
-    const data = (await res.json()) as { translation?: string };
-    const translated = data?.translation?.trim();
-    if (!translated) {
-      throw new Error('Wikimedia MinT returned empty translation');
-    }
-
+    const translated = await translateSingleWikimediaChunk(chunks[i], mintTarget);
     parts.push(
       targetLang === 'zh-TW' ? convertSimplifiedToTaiwanTraditional(translated) : translated
     );
   }
 
   return joinTranslatedChunks(parts, targetLang);
+}
+
+async function translateSingleWikimediaChunk(chunk: string, mintTarget: string): Promise<string> {
+  const escapedHtml = chunk
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  // Primary: Wikipedia production cxserver cluster (with 1 automatic retry on transient 5xx)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(
+        `https://cxserver.wikimedia.org/v2/translate/en/${encodeURIComponent(mintTarget)}/MinT`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Bifolio-Paper-Reader/1.0 (https://github.com/matthew930823/bifolio)',
+          },
+          body: JSON.stringify({ html: `<div>${escapedHtml}</div>` }),
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as { contents?: string };
+        const rawHtml = data?.contents ?? '';
+        const plain = decodeBasicHtmlEntities(rawHtml.replace(/<[^>]+>/g, '')).trim();
+        if (plain) return plain;
+      } else if (res.status >= 500 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      break;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+    }
+  }
+
+  // Secondary: Wikimedia Cloud MinT endpoint
+  const res = await fetch('https://translate.wmcloud.org/api/translate', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'User-Agent': 'Bifolio-Paper-Reader/1.0 (https://github.com/matthew930823/bifolio)',
+    },
+    body: JSON.stringify({
+      source_language: 'en',
+      target_language: mintTarget,
+      content: chunk,
+      format: 'text',
+    }),
+    signal: AbortSignal.timeout(18000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Wikimedia MinT HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as { translation?: string };
+  const translated = data?.translation?.trim();
+  if (!translated) {
+    throw new Error('Wikimedia MinT returned empty translation');
+  }
+  return translated;
+}
+
+function decodeBasicHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ');
 }
 
 async function callMyMemoryChunked(text: string, targetCode: string): Promise<string> {
