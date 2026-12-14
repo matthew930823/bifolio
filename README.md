@@ -47,7 +47,7 @@
   1. Google Translate 公開端點（整頁合併批次送譯，降低請求次數）。
   2. Wikimedia Foundation 的開源神經翻譯服務 MinT（`cxserver.wikimedia.org` / `translate.wmcloud.org`），搭配 `opencc-js` 轉成台灣繁體中文用語，遇到 Google 限流時自動接手。
   3. 按句切塊的 MyMemory 備援，不截斷長段落。
-- **自訂 AI 模型（BYOK）**：支援 Google Gemini、OpenAI、DeepSeek、Anthropic Claude、本機 Ollama 及任何 OpenAI 相容端點。API Key 只存在你的瀏覽器本機。
+- **自訂 AI 模型（BYOK）**：支援 Google Gemini、OpenAI、DeepSeek、Anthropic Claude、本機 Ollama 及任何 OpenAI 相容端點。內建「一鍵從 API 抓取可用模型」按鈕，填完 API Key（或啟動本機 Ollama）即可即時同步最新模型清單，不需擔心預設名單過時；API Key 只存在你的瀏覽器本機。
 - **術語庫（Glossary）與網址保護**：可設定特定術語保留原文（預設保護 `LLM`、`LLMs`、`RAG`、`Transformer`）或固定譯名；網址與 Email 會先換成佔位碼保護，翻完再原封不動放回。
 - **本地快取與單段重譯**：翻譯結果存在瀏覽器 IndexedDB，重開同一篇不用重翻；滑鼠移到任一段落可單獨重譯，也能重譯整頁。
 
@@ -124,6 +124,7 @@ flowchart TB
   subgraph Server["Next.js 本機後端代理（無狀態）"]
     TranslateAPI["POST /api/translate<br/>多引擎翻譯路由"]
     ExplainAPI["POST /api/explain<br/>選取文字查譯與概念解析"]
+    ModelsAPI["POST /api/models<br/>即時查詢各家可用模型清單"]
     ArxivAPI["GET /api/arxiv<br/>arXiv 編號驗證與 PDF 下載代理"]
   end
 
@@ -141,6 +142,7 @@ flowchart TB
   TranslateAPI --> LLM
   ExplainAPI --> FreePool
   ExplainAPI --> LLM
+  ModelsAPI --> LLM
   ArxivAPI --> Arxiv
 ```
 

@@ -708,20 +708,43 @@ async function callOpenAiCompatibleJson(opts: {
     headers.Authorization = `Bearer ${opts.apiKey}`;
   }
 
-  const res = await fetch(endpoint, {
+  const requestBody: Record<string, unknown> = {
+    model: opts.model,
+    temperature: 0.2,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: opts.systemPrompt },
+      { role: 'user', content: opts.userPrompt },
+    ],
+  };
+
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: opts.model,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: opts.systemPrompt },
-        { role: 'user', content: opts.userPrompt },
-      ],
-    }),
+    body: JSON.stringify(requestBody),
     signal: AbortSignal.timeout(45000),
   });
+
+  // Reasoning / newer frontier models may reject custom temperature or json_object mode — retry gracefully
+  if (res.status === 400) {
+    const errPreview = await res.text().catch(() => '');
+    const lower = errPreview.toLowerCase();
+    const shouldDropTemp = lower.includes('temperature');
+    const shouldDropFormat = lower.includes('response_format');
+    if (shouldDropTemp || shouldDropFormat) {
+      const retryBody = { ...requestBody };
+      if (shouldDropTemp) delete retryBody.temperature;
+      if (shouldDropFormat) delete retryBody.response_format;
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(retryBody),
+        signal: AbortSignal.timeout(45000),
+      });
+    } else {
+      throw new Error(`LLM API 錯誤 (400): ${errPreview.slice(0, 200)}`);
+    }
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -746,11 +769,14 @@ async function callGeminiJson(opts: {
 }): Promise<string> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     opts.model
-  )}:generateContent?key=${encodeURIComponent(opts.apiKey)}`;
+  )}:generateContent`;
 
   const res = await fetch(endpoint, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': opts.apiKey,
+    },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: opts.systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: opts.userPrompt }] }],
@@ -768,9 +794,13 @@ async function callGeminiJson(opts: {
   }
 
   const data = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+    }>;
   };
-  const content = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const parts = data?.candidates?.[0]?.content?.parts ?? [];
+  const answerPart = parts.find((p) => !p.thought && typeof p.text === 'string' && p.text.trim());
+  const content = answerPart?.text ?? parts[0]?.text;
   if (!content) {
     throw new Error('Gemini API 回傳內容為空');
   }

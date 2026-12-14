@@ -2,16 +2,21 @@
 
 import { useState } from 'react';
 import {
+  AlertCircle,
   Check,
   Eye,
   EyeOff,
   KeyRound,
   Languages,
   Palette,
+  RefreshCw,
+  Search,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import type { DiscoveredModel } from '@/lib/translation/modelDiscovery';
 import {
   PROVIDER_PRESETS,
   TARGET_LANGUAGES,
@@ -84,6 +89,14 @@ export function SettingsModal({
   const [tab, setTab] = useState<'engine' | 'reading'>('engine');
   const [showKey, setShowKey] = useState(false);
   const [cleared, setCleared] = useState(false);
+  const [fetchingProvider, setFetchingProvider] = useState<TranslationProviderId | null>(null);
+  const [fetchedModels, setFetchedModels] = useState<
+    Partial<Record<TranslationProviderId, DiscoveredModel[]>>
+  >({});
+  const [fetchErrors, setFetchErrors] = useState<
+    Partial<Record<TranslationProviderId, string>>
+  >({});
+  const [modelSearch, setModelSearch] = useState('');
 
   if (!open) return null;
 
@@ -91,6 +104,9 @@ export function SettingsModal({
   const currentApiKey = settings.apiKeys[settings.provider] ?? '';
   const currentModel = settings.models[settings.provider] ?? activePreset.defaultModel;
   const currentBaseUrl = settings.baseUrls[settings.provider] ?? activePreset.defaultBaseUrl;
+  const liveModels = fetchedModels[settings.provider];
+  const liveFetchError = fetchErrors[settings.provider];
+  const isFetchingCurrent = fetchingProvider === settings.provider;
 
   const updateProviderField = (
     field: 'apiKeys' | 'models' | 'baseUrls',
@@ -103,6 +119,52 @@ export function SettingsModal({
         [settings.provider]: value,
       },
     });
+  };
+
+  const handleFetchModels = async () => {
+    const provider = settings.provider;
+    if (provider === 'free') return;
+
+    setFetchingProvider(provider);
+    setFetchErrors((prev) => ({ ...prev, [provider]: undefined }));
+
+    try {
+      const res = await fetch('/api/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          apiKey: currentApiKey,
+          baseUrl: currentBaseUrl,
+        }),
+      });
+      const data = (await res.json()) as {
+        models?: DiscoveredModel[];
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || `抓取失敗 (HTTP ${res.status})`);
+      }
+      const list = Array.isArray(data.models) ? data.models : [];
+      if (list.length === 0) {
+        setFetchErrors((prev) => ({
+          ...prev,
+          [provider]:
+            provider === 'ollama'
+              ? '已連上本機 Ollama，但尚未下載任何模型（請先執行 ollama pull qwen3:8b）。'
+              : '此 API 端點未回傳可用的文字模型，您仍可直接手動輸入模型 ID。',
+        }));
+      }
+      setFetchedModels((prev) => ({ ...prev, [provider]: list }));
+      setModelSearch('');
+    } catch (err) {
+      setFetchErrors((prev) => ({
+        ...prev,
+        [provider]: err instanceof Error ? err.message : '無法抓取模型清單',
+      }));
+    } finally {
+      setFetchingProvider((curr) => (curr === provider ? null : curr));
+    }
   };
 
   const handleClearCache = async () => {
@@ -277,34 +339,120 @@ export function SettingsModal({
                     </div>
                   )}
 
-                  {/* Model Name */}
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium text-[var(--text-secondary)]">
-                      模型名稱
-                    </label>
+                  {/* Model Name + Live API Discovery */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        模型名稱（可自由輸入或從 API 即時抓取）
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleFetchModels}
+                        disabled={isFetchingCurrent}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${isFetchingCurrent ? 'animate-spin' : ''}`}
+                        />
+                        {isFetchingCurrent
+                          ? '抓取中…'
+                          : settings.provider === 'ollama'
+                            ? '偵測本機模型'
+                            : '抓取可用模型'}
+                      </button>
+                    </div>
                     <input
                       type="text"
                       value={currentModel}
                       onChange={(e) => updateProviderField('models', e.target.value)}
-                      placeholder={activePreset.defaultModel}
+                      placeholder={activePreset.defaultModel || '輸入模型 ID，例如 gpt-6-luna'}
                       className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 font-mono-code text-xs text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                     />
+
+                    {liveFetchError && (
+                      <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{liveFetchError}</span>
+                      </div>
+                    )}
+
+                    {/* Live fetched models from provider API */}
+                    {liveModels && liveModels.length > 0 && (
+                      <div className="space-y-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                            <Sparkles className="h-3 w-3" />
+                            已從 API 取得 {liveModels.length} 個可用模型
+                          </span>
+                          {liveModels.length > 8 && (
+                            <div className="relative w-36">
+                              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-[var(--text-muted)]" />
+                              <input
+                                type="text"
+                                value={modelSearch}
+                                onChange={(e) => setModelSearch(e.target.value)}
+                                placeholder="篩選模型..."
+                                className="w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-0.5 pl-6 pr-2 text-[10.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
+                          {liveModels
+                            .filter((m) => {
+                              const q = modelSearch.trim().toLowerCase();
+                              if (!q) return true;
+                              return (
+                                m.id.toLowerCase().includes(q) ||
+                                (m.label?.toLowerCase().includes(q) ?? false)
+                              );
+                            })
+                            .map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                title={m.label ? `${m.id} (${m.label})` : m.id}
+                                onClick={() => updateProviderField('models', m.id)}
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono-code text-[10.5px] transition-colors ${
+                                  currentModel === m.id
+                                    ? 'bg-[var(--accent)] text-white'
+                                    : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                                }`}
+                              >
+                                <span>{m.id}</span>
+                                {m.label && m.label !== m.id && (
+                                  <span className="font-sans text-[9.5px] opacity-70">
+                                    · {m.label}
+                                  </span>
+                                )}
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Built-in recommended presets */}
                     {activePreset.suggestedModels.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {activePreset.suggestedModels.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => updateProviderField('models', m)}
-                            className={`rounded-md px-2 py-0.5 font-mono-code text-[10px] transition-colors ${
-                              currentModel === m
-                                ? 'bg-[var(--accent)] text-white'
-                                : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                            }`}
-                          >
-                            {m}
-                          </button>
-                        ))}
+                      <div className="space-y-1 pt-0.5">
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          常用推薦型號：
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {activePreset.suggestedModels.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => updateProviderField('models', m)}
+                              className={`rounded-md px-2 py-0.5 font-mono-code text-[10px] transition-colors ${
+                                currentModel === m
+                                  ? 'bg-[var(--accent)] text-white'
+                                  : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

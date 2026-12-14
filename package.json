@@ -1,6 +1,6 @@
 {
   "name": "bifolio",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Layout-preserving bilingual academic paper reader — side-by-side original PDF and translated view with zero-config and BYOK AI translation.",
   "private": false,
   "license": "MIT",
