@@ -18,6 +18,10 @@ public/pdf.worker.min.mjs
 # Testing & coverage
 coverage/
 
+# Portable release staging
+release-dist/
+.release-cache/
+
 # OS & Editor
 .DS_Store
 Thumbs.db

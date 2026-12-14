@@ -4,6 +4,7 @@
 
 預設免填 API Key 就能直接翻譯；如果有自己的 OpenAI、Gemini、DeepSeek、Claude 或本機 Ollama，也可以在設定裡切過去。
 
+[![Latest Release](https://img.shields.io/github/v/release/matthew930823/bifolio?label=Release&color=26537C)](https://github.com/matthew930823/bifolio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6)](https://www.typescriptlang.org/)
@@ -58,9 +59,27 @@
 
 ---
 
-## 一鍵開啟與安裝
+## 快速下載與啟動
 
-需要先安裝 **[Node.js 20+](https://nodejs.org/)**。下載專案後直接雙擊對應系統的啟動檔即可；第一次開啟會自動安裝相依套件並建置，之後每次開啟大約 1～2 秒就會自動跳出瀏覽器。
+### 方式一：免安裝攜帶版（推薦，不需安裝 Node.js）
+
+直接前往 **[GitHub Releases 頁面](https://github.com/matthew930823/bifolio/releases/latest)** 下載對應作業系統的壓縮包，已內建官方 Node.js 執行環境與編譯好的系統成品：
+
+| 系統 | 下載檔案 | 啟動方式 |
+|---|---|---|
+| Windows（64 位元） | `Bifolio-v*-win-x64.zip` | 解壓縮後雙擊 **`Start-Bifolio.bat`** |
+| macOS（Apple Silicon M1–M4） | `Bifolio-v*-macos-arm64.zip` | 解壓縮後雙擊 **`Start-Bifolio.command`** |
+| macOS（Intel） | `Bifolio-v*-macos-x64.zip` | 解壓縮後雙擊 **`Start-Bifolio.command`** |
+| Linux（x64） | `Bifolio-v*-linux-x64.tar.gz` | 解壓縮後執行 **`./start-bifolio.sh`** |
+
+- 等待約 1～2 秒會自動開啟瀏覽器（預設 `http://localhost:3000`，若埠號被佔用會自動切換）。
+- 使用期間請保持背景小視窗開啟；結束時直接關閉視窗或按 `Ctrl+C` 即可。
+- **macOS 首次開啟提示**：若系統提示無法驗證開發者，對 `Start-Bifolio.command` 按右鍵選「打開」，或在終端機執行一次 `xattr -cr <解壓資料夾路徑>` 即可。
+- **升級不丟資料**：書架、翻譯快取與閱讀筆記全部存在瀏覽器本機，下載新版本覆蓋執行不會遺失既有紀錄。
+
+### 方式二：從原始碼啟動（適合開發或自行修改）
+
+需要先安裝 **[Node.js 20+](https://nodejs.org/)**。下載專案後直接雙擊根目錄對應系統的啟動檔即可；第一次開啟會自動安裝相依套件並建置，之後每次開啟約 1～2 秒就會自動跳出瀏覽器。
 
 | 系統 | 啟動方式 |
 |---|---|
@@ -68,9 +87,7 @@
 | macOS | 雙擊 **`Start-Bifolio.command`** |
 | Linux | 執行 **`./start-bifolio.sh`** |
 
-如果系統已經開著，再點一次會直接開新分頁；如果 Port 3000 已被佔用會自動找下一個可用埠號。修改程式碼後要重新建置，執行 `Start-Bifolio.bat --rebuild` 即可。
-
-### 命令列啟動
+如果系統已經開著，再點一次會直接開新分頁；修改程式碼後要重新建置，執行 `Start-Bifolio.bat --rebuild` 即可。
 
 ```bash
 git clone https://github.com/matthew930823/bifolio.git
@@ -133,18 +150,20 @@ flowchart TB
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)：系統設計與模組說明
 - [`CONTRIBUTING.md`](./CONTRIBUTING.md)：開發規範與貢獻方式
 - [`docs/ci.workflow.yml`](./docs/ci.workflow.yml)：GitHub Actions CI 範本（移至 `.github/workflows/ci.yml` 即可啟用）
+- [`docs/release.workflow.yml`](./docs/release.workflow.yml)：GitHub Actions 跨平台 Release 自動打包範本（移至 `.github/workflows/release.yml` 後，推 `v*` tag 即自動發布四平台免安裝包）
 
 ---
 
 ## 常用指令
 
 ```bash
-pnpm launch     # 一鍵啟動正式版並開啟瀏覽器
-pnpm dev        # 啟動開發伺服器（Turbopack）
-pnpm build      # 建立正式版建置檔
-pnpm typecheck  # TypeScript 型別檢查
-pnpm lint       # ESLint 檢查
-pnpm test       # 執行 Vitest 單元測試
+pnpm launch            # 一鍵啟動正式版並開啟瀏覽器
+pnpm dev               # 啟動開發伺服器（Turbopack）
+pnpm build             # 建立正式版建置檔
+pnpm package:portable  # 打包四平台免安裝攜帶版至 release-dist/
+pnpm typecheck         # TypeScript 型別檢查
+pnpm lint              # ESLint 檢查
+pnpm test              # 執行 Vitest 單元測試
 ```
 
 ## 授權
